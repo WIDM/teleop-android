@@ -1,0 +1,69 @@
+package widm.teleop.app.ui.theme
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/**
+ * Figma Mockup v3 的尺寸，存的是「基準值」。
+ *
+ * 操作畫面的區塊和大字會跟螢幕高度一起縮放（跟 iOS 一樣）：
+ *   實際大小 = 基準值 × scale，scale = 螢幕高度 / 874
+ * Figma 的 Android frame 高 915，所以 Figma 上看到的是基準值 × 1.0469，
+ * 例如 STOP 區 72 → 75.38、間隙 16 → 16.75。
+ * 按鍵和按鍵上的字不縮放，直接用 dp / sp。
+ */
+object TeleopMetrics {
+    val referenceHeight = 874f
+
+    // ── 會縮放的：用 .scaled(scale) ──
+    val topBandExtra = 64f     // 頂部列在系統狀態列下面的高度
+    val gear = 56f             // 齒輪按鈕的邊長
+    val gap = 16f              // 操作區和 STOP 之間的深色條
+    val stopBand = 72f         // STOP 區高度
+    val countdown = 6f         // 重置倒數條的高度
+    val surfacePadding = 10f   // 操作區上下內距
+    val surfaceSpacing = 8f    // 操作區裡各塊之間；按鈕模式狀態列的上下內距
+    val stripSpacing = 6f      // 按鈕模式狀態列裡各塊之間
+    val statusRowSpacing = 3f  // REC 那行和 Hold to reset 那行之間
+    val releaseHeight = 60f    // Release, keep scene 按鈕的高度
+
+    // ── 不縮放的：直接是 dp ──
+    val margin = 16.dp         // 左右邊界；按鍵之間
+    val padGap = 20.dp         // 十字鍵 → Up/Down；Back → Open/Close
+    val corner = 12.dp         // 按鍵、Fine/Coarse 軌道、Release 按鈕
+    val key = 88.dp            // 十字鍵
+    val upDownWidth = 96.dp
+    val upDownHeight = 128.dp
+    val gripperWidth = 182.dp  // Open、Close
+    val gripperHeight = 72.dp
+    val switchHeight = 60.dp   // Fine/Coarse 軌道
+    val switchInset = 3.dp     // 選中的滑塊離軌道邊
+    val switchCorner = 9.dp    // 選中的滑塊
+    val keyBorder = 1.5.dp
+    val iconToLabel = 6.dp     // 按鍵裡圖示和字之間
+    val linkDot = 12.dp
+    val chipHeight = 22.dp
+}
+
+/** 字級的基準值。 */
+object TeleopType {
+    // ── 會縮放的：用 .scaledSp(scale) ──
+    val stateWord = 44f          // Not connected、Connecting
+    val stateWordButtons = 34f   // 按鈕模式的 Ready、Moving、STOPPED
+    val stateDetail = 20f        // Tap here to choose a server
+    val stateDetailButtons = 16f // 按鈕模式急停時的說明
+    val stop = 26f               // STOP 急停（Black 字重）
+    val gearIcon = 26f
+    val hint = 14f               // Thumb + turn… 提示、REC 那行
+    val chip = 14f               // 右上角模式標籤（Bold）
+    val holdToReset = 12f
+
+    // ── 不縮放的 ──
+    val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕
+    val speedLabel = 15.sp
+}
+
+fun Float.scaled(scale: Float): Dp = (this * scale).dp
+fun Float.scaledSp(scale: Float): TextUnit = (this * scale).sp
