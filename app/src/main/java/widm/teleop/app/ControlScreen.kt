@@ -58,8 +58,14 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleStartEffect
+import widm.teleop.app.ui.theme.TeleopColors
+import widm.teleop.app.ui.theme.TeleopMetrics
+import widm.teleop.app.ui.theme.TeleopType
+import widm.teleop.app.ui.theme.scaled
+import widm.teleop.app.ui.theme.scaledSp
 
 // 顏色集中處，之後要改色只改這邊
 private val StandbyBlue = Color(0xFF2563EB)
@@ -111,86 +117,120 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(PageBg)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Box(Modifier.weight(1f)) {
-            // 第 1 層：原本的三樣東西
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                TopBar(
-                    eStopped = eStopped,
-                    linkStatus = link.status,
-                    resetting = link.resetting,
-                    resetFailed = link.resetFailed,
-                    canReset = !eStopped && link.status == LinkStatus.Connected && !link.holding && !link.resetting,
-                    onReset = { link.resetScene() },
-                    onConnectedClick = { if (!eStopped) showConnection = true }
-                )
-                if (eStopped) {
-                    EStopScreen(
-                        onRelease = { link.estopReset(onReleased = { eStopped = false }) },
-                        note = when {
-                            link.status != LinkStatus.Connected -> "No link. Still stopped."
-                            link.releasing -> "Releasing…"
-                            link.releaseRefused != null -> "Not released (${link.releaseRefused}). Hold again."
-                            else -> null
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                } else {
-                    ModeTabs(selected = mode, onSelect = { mode = it })
-                    when (mode) {
-                        ControlMode.Buttons -> ButtonPad(
-                            holdKey = link.holdKey,
-                            onJogPress = { axis, dir -> link.jogStart(axis, dir) },
-                            onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
-                            onGripperPress = { link.gripperStart(it) },
-                            onGripperRelease = { link.gripperRelease(it) },
-                            modifier = Modifier.weight(1f)
+    // 操作區的顏色跟著狀態走：O1／O2 灰、O17 綠、O17a 藍、O17b 紅
+    val surfaceColor = when {
+        eStopped -> TeleopColors.stateRed
+        link.status != LinkStatus.Connected -> TeleopColors.stateGrey
+        link.holding -> TeleopColors.stateBlue
+        else -> TeleopColors.stateGreen
+    }
+
+    // 整個畫面從最上面畫到最下面，包含系統狀態列和導覽列的後面
+    BoxWithConstraints(modifier.fillMaxSize().background(TeleopColors.band)) {
+        // 跟 iOS 一樣：螢幕高度 / 874。Pixel 8 大約是 1.046
+        val scale = maxHeight.value / TeleopMetrics.referenceHeight
+
+        Column(Modifier.fillMaxSize()) {
+            // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                Column(Modifier.fillMaxSize()) {
+                    // ① 頂部列：狀態列 + 64（先放舊的 TopBar，下一步換掉）
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.statusBars)
+                            .height(TeleopMetrics.topBandExtra.scaled(scale)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TopBar(
+                            modifier = Modifier.padding(horizontal = TeleopMetrics.margin),
+                            eStopped = eStopped,
+                            linkStatus = link.status,
+                            resetting = link.resetting,
+                            resetFailed = link.resetFailed,
+                            canReset = !eStopped && link.status == LinkStatus.Connected && !link.holding && !link.resetting,
+                            onReset = { link.resetScene() },
+                            onConnectedClick = { if (!eStopped) showConnection = true }
                         )
-                        ControlMode.Camera -> CameraArea(Modifier.weight(1f))
                     }
-                    BottomButtons()
+
+                    // ② 操作區：顏色跟著狀態；裡面只留內容，遮罩和面板搬到外層
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(surfaceColor)
+                    ) {
+                        // 內容（分頁和底部三顆按鈕已拿掉）
+                        Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
+                            if (eStopped) {
+                                EStopScreen(
+                                    onRelease = { link.estopReset(onReleased = { eStopped = false }) },
+                                    note = when {
+                                        link.status != LinkStatus.Connected -> "No link. Still stopped."
+                                        link.releasing -> "Releasing…"
+                                        link.releaseRefused != null -> "Not released (${link.releaseRefused}). Hold again."
+                                        else -> null
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            } else {
+                                when (mode) {
+                                    ControlMode.Buttons -> ButtonPad(
+                                        holdKey = link.holdKey,
+                                        onJogPress = { axis, dir -> link.jogStart(axis, dir) },
+                                        onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
+                                        onGripperPress = { link.gripperStart(it) },
+                                        onGripperRelease = { link.gripperRelease(it) },
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    ControlMode.Camera -> CameraArea(Modifier.fillMaxSize())
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (showConnection) {
+                    // 變暗遮罩：蓋住頂部列和操作區，點了關面板
+                    Box(
+                        Modifier
+                            .matchParentSize()
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null      // 點了不要出現水波紋
+                            ) { showConnection = false }
+                    )
+                    // 面板：貼底，左右留 16（跟改之前一樣）
+                    ConnectionPanel(
+                        onClose = { showConnection = false },
+                        latencyMs = link.latencyMs,
+                        stateAgeMs = link.stateAgeMs,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null
+                            ) { /* 吃掉點擊，什麼都不做 */ }
+                            .padding(horizontal = TeleopMetrics.margin)
+                    )
                 }
             }
 
-            if (showConnection) {
-                // 第 2 層：變暗遮罩，點了關面板
-                Box(
-                    Modifier
-                        .matchParentSize()
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null      // 點了不要出現水波紋
-                        ) { showConnection = false }
-                )
-                // 第 3 層：面板貼底
-                ConnectionPanel(
-                    onClose = { showConnection = false },
-                    latencyMs = link.latencyMs,
-                    stateAgeMs = link.stateAgeMs,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null
-                        ) { /* 吃掉點擊，什麼都不做 */ }
-                )
-            }
-        }
+            // ③ 間隙
+            Spacer(Modifier.height(TeleopMetrics.gap.scaled(scale)))
 
-        StopButton(onClick = {
-            showConnection = false   // 急停優先：順手關掉面板
-            link.estop()
-            eStopped = true
-        })
+            // ④ STOP 區
+            StopBand(scale = scale, onClick = {
+                showConnection = false   // 急停優先：順手關掉面板
+                link.estop()
+                eStopped = true
+            })
+
+            // ⑤ 系統導覽列：只留空間，顏色就是外層的 band
+            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+        }
     }
 }
 
@@ -637,6 +677,26 @@ fun StopButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
             Spacer(Modifier.width(10.dp))
             Text("STOP", fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+// STOP 區：滿版紅條，沒有圓角和黃框（Figma STOP band）
+@Composable
+fun StopBand(scale: Float, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(TeleopMetrics.stopBand.scaled(scale))
+            .background(TeleopColors.emergency)
+            .clickable(role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            "STOP 急停",
+            color = Color.White,
+            fontSize = TeleopType.stop.scaledSp(scale),
+            fontWeight = FontWeight.Black
+        )
     }
 }
 
