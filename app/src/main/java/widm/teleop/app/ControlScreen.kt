@@ -54,6 +54,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
@@ -134,25 +135,18 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize()) {
-                    // ① 頂部列：狀態列 + 64（先放舊的 TopBar，下一步換掉）
-                    Box(
-                        Modifier
+                    // ① 頂部列：狀態列 + 64。Connection 面板暫時打不開，3-3 改成點操作區的狀態文字
+                    TopBand(
+                        scale = scale,
+                        linkStatus = link.status,
+                        mode = mode,
+                        canReset = !eStopped && link.status == LinkStatus.Connected && !link.holding && !link.resetting,
+                        onReset = { link.resetScene() },
+                        modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.statusBars)
-                            .height(TeleopMetrics.topBandExtra.scaled(scale)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        TopBar(
-                            modifier = Modifier.padding(horizontal = TeleopMetrics.margin),
-                            eStopped = eStopped,
-                            linkStatus = link.status,
-                            resetting = link.resetting,
-                            resetFailed = link.resetFailed,
-                            canReset = !eStopped && link.status == LinkStatus.Connected && !link.holding && !link.resetting,
-                            onReset = { link.resetScene() },
-                            onConnectedClick = { if (!eStopped) showConnection = true }
-                        )
-                    }
+                            .height(TeleopMetrics.topBandExtra.scaled(scale))
+                    )
 
                     // ② 操作區：顏色跟著狀態；裡面只留內容，遮罩和面板搬到外層
                     Box(
@@ -240,7 +234,146 @@ private fun ControlScreenPreview() {
     ControlScreen()
 }
 
-// ① 頂部列：左邊 Standby，右邊 Connected（假資料，寫死）
+// ① 頂部列（Figma O1／O17）：齒輪｜REC 行 + Hold to reset、連線圓點、模式標籤。
+// 齒輪以外的整塊按住 2 秒重置場景；倒數是貼在底部的橘色橫條（O3b）。
+@Composable
+fun TopBand(
+    scale: Float,
+    linkStatus: LinkStatus,
+    mode: ControlMode,
+    canReset: Boolean,
+    onReset: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val progress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val currentOnReset by rememberUpdatedState(onReset)
+
+    Box(modifier) {
+        Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            // 齒輪：之後開設定頁，現在按了不做事，也不在長按範圍裡
+            Box(
+                Modifier.size(TeleopMetrics.gear.scaled(scale)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = "Settings",
+                    tint = Color.White,
+                    modifier = Modifier.size(TeleopType.gearIcon.scaled(scale, min = TeleopType.gearIconMin))
+                )
+            }
+
+            // 長按範圍：齒輪右邊整塊（含齒輪後的 4 和右邊界 12）
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .pointerInput(canReset) {
+                        if (!canReset) return@pointerInput
+                        detectTapGestures(onPress = {
+                            val job = scope.launch {
+                                progress.animateTo(1f, tween(durationMillis = 2000, easing = LinearEasing))
+                                haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                                currentOnReset()
+                            }
+                            try {
+                                tryAwaitRelease()
+                            } finally {
+                                job.cancel()
+                                scope.launch { progress.snapTo(0f) }
+                            }
+                        })
+                    }
+                    .padding(start = TeleopMetrics.gearToRow, end = TeleopMetrics.bandEnd),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(TeleopMetrics.statusRowSpacing.scaled(scale))
+                ) {
+                    // REC 行：錄示範不在範圍內，放一個空白字，只為了保留高度
+                    Text(
+                        " ",
+                        style = TeleopType.plain,
+                        fontSize = TeleopType.hint.scaledSp(scale, min = TeleopType.hintMin)
+                    )
+
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(TeleopMetrics.hintRowSpacing)
+                    ) {
+                        Text(
+                            "Hold to reset",
+                            style = TeleopType.plain,
+                            color = TeleopColors.bandText,
+                            fontSize = TeleopType.holdToReset.scaledSp(scale, min = TeleopType.holdToResetMin)
+                        )
+                        Spacer(Modifier.weight(1f))
+                        // 連線圓點：連上綠，連線中和沒連上都是灰（O1／O2／O17）
+                        Box(
+                            Modifier
+                                .size(TeleopMetrics.linkDot)
+                                .background(
+                                    if (linkStatus == LinkStatus.Connected) TeleopColors.statusGreen
+                                    else TeleopColors.bandText,
+                                    CircleShape
+                                )
+                        )
+                        // 模式標籤：Buttons 模式寫 Buttons；Camera 模式之後改成 O13／O3b，Figma 寫 A
+                        Box(
+                            Modifier
+                                .background(Color.White, CircleShape)
+                                .heightIn(min = TeleopMetrics.chipHeight)
+                                .padding(horizontal = TeleopMetrics.chipPaddingH, vertical = TeleopMetrics.chipPaddingV),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                when (mode) {
+                                    ControlMode.Buttons -> "Buttons"
+                                    ControlMode.Camera -> "A"
+                                },
+                                style = TeleopType.plain,
+                                color = TeleopColors.band,
+                                fontSize = TeleopType.chip.scaledSp(scale, min = TeleopType.chipMin),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 重置倒數：頂部列最下面一條橘色，寬度 = 螢幕寬 × 進度
+        if (progress.value > 0f) {
+            Box(
+                Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth(progress.value)
+                    .height(TeleopMetrics.countdown.scaled(scale))
+                    .background(TeleopColors.statusAmber)
+            )
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF0F172A, widthDp = 412, heightDp = 67)
+@Composable
+private fun TopBandPreview() {
+    TopBand(
+        scale = 915f / 874f,
+        linkStatus = LinkStatus.Connected,
+        mode = ControlMode.Buttons,
+        canReset = true,
+        onReset = {},
+        modifier = Modifier.fillMaxSize()
+    )
+}
+
+// 舊頂部列：3-2 起不用了，最後清理再刪
 @Composable
 fun TopBar(
     modifier: Modifier = Modifier,

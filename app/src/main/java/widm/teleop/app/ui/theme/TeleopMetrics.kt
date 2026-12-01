@@ -1,5 +1,6 @@
 package widm.teleop.app.ui.theme
 
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -45,6 +46,11 @@ object TeleopMetrics {
     val iconToLabel = 6.dp     // 按鍵裡圖示和字之間
     val linkDot = 12.dp
     val chipHeight = 22.dp
+    val chipPaddingH = 8.dp    // 模式標籤左右內距
+    val chipPaddingV = 2.dp    // 模式標籤上下內距
+    val gearToRow = 4.dp       // 齒輪右緣 → 狀態列
+    val bandEnd = 12.dp        // 狀態列右緣 → 螢幕右緣
+    val hintRowSpacing = 8.dp  // Hold to reset、圓點、模式標籤之間
 }
 
 /** 字級的基準值。 */
@@ -60,10 +66,20 @@ object TeleopType {
     val chip = 14f               // 右上角模式標籤（Bold）
     val holdToReset = 12f
 
+    // 縮放後的最小值（跟 iOS 一樣，螢幕很矮時字不會小過這個）
+    val gearIconMin = 20f
+    val hintMin = 12f            // REC 那行
+    val chipMin = 12f
+    val holdToResetMin = 11f
+
     // ── 不縮放的 ──
     val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕
     val speedLabel = 15.sp
+
+    // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
+    val plain = TextStyle(letterSpacing = 0.sp)
 }
 
-fun Float.scaled(scale: Float): Dp = (this * scale).dp
-fun Float.scaledSp(scale: Float): TextUnit = (this * scale).sp
+/** 基準值 × scale，不會小於 min。 */
+fun Float.scaled(scale: Float, min: Float = 0f): Dp = (this * scale).coerceAtLeast(min).dp
+fun Float.scaledSp(scale: Float, min: Float = 0f): TextUnit = (this * scale).coerceAtLeast(min).sp
