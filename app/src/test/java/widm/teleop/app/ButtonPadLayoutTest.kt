@@ -1,0 +1,71 @@
+package widm.teleop.app
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * buttonPadLayout() 對 Figma O17（320:154）的 Pad：412 × 595.3661499023438。
+ * 期望值抄自 D:\Projects\Teleop_Project\figma\a25-figma-values.md 的「O17 按鈕／卡片（Pad 內）」。
+ */
+class ButtonPadLayoutTest {
+
+    private val tolerance = 0.01f
+
+    private fun assertRect(name: String, r: PadRect, x: Double, y: Double, w: Double, h: Double) {
+        assertEquals("$name x", x.toFloat(), r.x, tolerance)
+        assertEquals("$name y", y.toFloat(), r.y, tolerance)
+        assertEquals("$name width", w.toFloat(), r.width, tolerance)
+        assertEquals("$name height", h.toFloat(), r.height, tolerance)
+    }
+
+    @Test
+    fun figmaO17_everyRectMatches() {
+        val l = buttonPadLayout(412f, 595.3661499023438f)
+
+        assertRect("Forward", l.key(PadKey.Forward), 104.0, 83.68306732177734, 88.0, 88.0)
+        assertRect("Back", l.key(PadKey.Back), 104.0, 259.6830749511719, 88.0, 88.0)
+        assertRect("Left", l.key(PadKey.Left), 16.0, 171.6830596923828, 88.0, 88.0)
+        assertRect("Right", l.key(PadKey.Right), 192.0, 171.6830596923828, 88.0, 88.0)
+        assertRect("Up", l.key(PadKey.Up), 300.0, 79.68306732177734, 96.0, 128.0)
+        assertRect("Down", l.key(PadKey.Down), 300.0, 223.6830596923828, 96.0, 128.0)
+        assertRect("Open", l.key(PadKey.Open), 16.0, 367.6830749511719, 182.0, 72.0)
+        assertRect("Close", l.key(PadKey.Close), 214.0, 367.6830749511719, 182.0, 72.0)
+
+        // 軌道：Speed switch 16, 455.68, 380 × 60；Fine 區 0–190、Coarse 區 190–380（軌道內座標）
+        assertRect("Speed switch", l.speedSwitch, 16.0, 455.6830749511719, 380.0, 60.0)
+        assertRect("Fine segment", l.fineSegment, 16.0, 455.6830749511719, 190.0, 60.0)
+        assertRect("Coarse segment", l.coarseSegment, 206.0, 455.6830749511719, 190.0, 60.0)
+
+        // 速度小標籤：Figma 的膠囊寬度跟著文字（Coarse 65、Fine 47），版面只決定它畫在哪一格的中心。
+        // md：「中心 x 148，中心 y 215.6830596923828」
+        assertEquals("Speed label centre x", 148f, l.speedLabelCell.centerX, tolerance)
+        assertEquals("Speed label centre y", 215.6830596923828f, l.speedLabelCell.centerY, tolerance)
+        assertRect("Speed label cell", l.speedLabelCell, 104.0, 171.6830596923828, 88.0, 88.0)
+
+        assertEquals(1f, buttonPadScale(412f, 595.3661499023438f), 0f)
+    }
+
+    @Test
+    fun narrow380_fitsWithoutOverlap() {
+        for (height in listOf(595f, 520f, 440f)) {
+            val width = 380f
+            val l = buttonPadLayout(width, height)
+            val rects = l.keys.map { (k, r) -> k.name to r } + ("Speed switch" to l.speedSwitch)
+
+            for ((name, r) in rects) {
+                assertTrue("$name inside left/top at h=$height: $r", r.x >= 0f && r.y >= 0f)
+                assertTrue("$name inside right at h=$height: $r", r.right <= width + tolerance)
+                assertTrue("$name inside bottom at h=$height: $r", r.bottom <= height + tolerance)
+                assertTrue("$name at least 60 at h=$height: $r", r.width >= 60f - tolerance && r.height >= 60f - tolerance)
+            }
+            for (i in rects.indices) for (j in i + 1 until rects.size) {
+                val (na, a) = rects[i]
+                val (nb, b) = rects[j]
+                val overlap = a.x < b.right - tolerance && b.x < a.right - tolerance &&
+                    a.y < b.bottom - tolerance && b.y < a.bottom - tolerance
+                assertTrue("$na overlaps $nb at h=$height: $a / $b", !overlap)
+            }
+        }
+    }
+}

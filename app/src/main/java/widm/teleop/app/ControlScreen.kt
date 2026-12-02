@@ -59,7 +59,15 @@ import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import widm.teleop.app.ui.theme.TeleopIcons
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
@@ -103,6 +111,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
     var eStopped by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ControlMode.Buttons) }
+    // 速度軌道選的是哪一邊。只改畫面：TeleopLink 送的 step 固定（方向鍵 fine、夾爪 coarse），之後另開票接上
+    var speed by rememberSaveable { mutableStateOf(ButtonSpeed.Fine) }
     val link = remember { TeleopLink() }
 
     // Connect while the app is on screen; going to the background closes the link (and stops any hold).
@@ -183,7 +193,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     onTap = { if (!eStopped) showConnection = true },
                                     scale = scale
                                 )
-                                // 按鍵區照 O17 重排是之後的步驟，先維持原本的 16 邊界
+                                // 按鍵區（O17）：左右 16 和垂直置中都由 buttonPadLayout() 算
                                 ButtonPad(
                                     holdKey = link.holdKey,
                                     onJogPress = { axis, dir -> link.jogStart(axis, dir) },
@@ -192,7 +202,10 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     onGripperRelease = { link.gripperRelease(it) },
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(TeleopMetrics.margin)
+                                        .fillMaxWidth(),
+                                    // 點了會切換顯示，但送出的速度不變（見上面 speed 的註解）
+                                    speed = speed,
+                                    onSpeed = { speed = it }
                                 )
                             }
                             // Camera 模式現在進不去，維持原樣（之後改成 O13／O3b）
@@ -652,7 +665,7 @@ fun CameraArea(modifier: Modifier = Modifier) {
     }
 }
 
-// 按住才動的方向鍵（網頁版按鈕模式的樣式）：按下送 start，放開送 stop
+// 按住才動的按鍵（Figma O17／O17a）：按下送 start，放開送 stop。手勢的部分跟 A-24 一字不差
 @Composable
 private fun JogButton(
     label: String,
@@ -664,14 +677,16 @@ private fun JogButton(
 ) {
     val currentOnPress by rememberUpdatedState(onPress)
     val currentOnRelease by rememberUpdatedState(onRelease)
-    val contentColor = if (active) Color.White else PadText
+    // 沒按：白底、深色字、1.5 的框（#0F172A 40%）；按下：藍底、白字、沒有框
+    val contentColor = if (active) Color.White else TeleopColors.band
+    val shape = RoundedCornerShape(TeleopMetrics.corner)
     Column(
         modifier = modifier
-            .background(if (active) StandbyBlue else Color.White, RoundedCornerShape(12.dp))
+            .background(if (active) TeleopColors.primary else Color.White, shape)
             .border(
-                width = 1.5.dp,
-                color = if (active) Color.Transparent else PadText.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(12.dp)
+                width = TeleopMetrics.keyBorder,
+                color = if (active) Color.Transparent else TeleopColors.keyBorder,
+                shape = shape
             )
             .pointerInput(Unit) {
                 detectTapGestures(onPress = {
@@ -682,16 +697,28 @@ private fun JogButton(
                         currentOnRelease()
                     }
                 })
-            },
+            }
+            // 無障礙：圖示和字合併成一個元素，TalkBack 讀出按鍵上的字，並說它是按鈕
+            .semantics(mergeDescendants = true) { role = Role.Button }
+            .padding(horizontal = TeleopMetrics.keyPaddingH),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(24.dp))
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = contentColor, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(icon, contentDescription = null, tint = contentColor, modifier = Modifier.size(TeleopMetrics.keyIcon))
+        Spacer(Modifier.height(TeleopMetrics.iconToLabel))
+        // 17 Medium；放不下時自動縮小，最小到 60%（跟 iOS minimumScaleFactor 0.6 一樣）
+        BasicText(
+            label,
+            style = TeleopType.plain.copy(color = contentColor, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = TeleopType.key * TeleopType.autoSizeMin,
+                maxFontSize = TeleopType.key
+            )
+        )
     }
 }
-
 // 上方：夾爪狀態牌
 @Composable
 private fun GripperPlate(modifier: Modifier = Modifier) {
@@ -764,7 +791,7 @@ private fun CameraAreaPreview() {
     CameraArea(Modifier.padding(16.dp).height(600.dp))
 }
 
-// 按鈕模式：左邊十字、右邊 Up/Down、下排手腕和夾爪（排版參考網頁版按鈕模式）
+// 按鈕模式的按鍵區（Figma O17）：位置由 buttonPadLayout() 算（照 iOS ButtonPadLayout），整組垂直置中
 @Composable
 fun ButtonPad(
     holdKey: String?,
@@ -772,7 +799,9 @@ fun ButtonPad(
     onJogRelease: (axis: String, dir: Int) -> Unit,
     onGripperPress: (action: String) -> Unit,
     onGripperRelease: (action: String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    speed: ButtonSpeed = ButtonSpeed.Fine,
+    onSpeed: ((ButtonSpeed) -> Unit)? = null
 ) {
     // 一顆方向鍵：axis/dir 決定按下送什麼，也決定什麼時候變藍
     @Composable
@@ -787,78 +816,129 @@ fun ButtonPad(
         )
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(CameraBg, RoundedCornerShape(12.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // 左：十字，3×3 格子，四個角和正中間空著
-            Column(
-                modifier = Modifier.weight(1f).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Spacer(Modifier.weight(1f))
-                    Jog("Forward", Icons.Rounded.KeyboardArrowUp, "y", -1, Modifier.weight(1f).fillMaxHeight())
-                    Spacer(Modifier.weight(1f))
-                }
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Jog("Left", Icons.AutoMirrored.Rounded.KeyboardArrowLeft, "x", 1, Modifier.weight(1f).fillMaxHeight())
-                    Spacer(Modifier.weight(1f))
-                    Jog("Right", Icons.AutoMirrored.Rounded.KeyboardArrowRight, "x", -1, Modifier.weight(1f).fillMaxHeight())
-                }
-                Row(Modifier.fillMaxWidth().weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Spacer(Modifier.weight(1f))
-                    Jog("Back", Icons.Rounded.KeyboardArrowDown, "y", 1, Modifier.weight(1f).fillMaxHeight())
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-            // 右：Up / Down
-            Column(
-                modifier = Modifier.width(88.dp).fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Jog("Up", Icons.Rounded.VerticalAlignTop, "z", 1, Modifier.weight(1f).fillMaxWidth())
-                Jog("Down", Icons.Rounded.VerticalAlignBottom, "z", -1, Modifier.weight(1f).fillMaxWidth())
-            }
-        }
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val layout = buttonPadLayout(maxWidth.value, maxHeight.value)
+        // 把一個算好的矩形變成「移到 (x, y)、大小 w × h」
+        fun at(r: PadRect) = Modifier.offset(r.x.dp, r.y.dp).size(r.width.dp, r.height.dp)
 
-        // 下排：手腕先排位置，還不接 server；夾爪按住才動
-        Row(
-            modifier = Modifier.fillMaxWidth().height(72.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val cell = Modifier.weight(1f).fillMaxHeight()
-            JogButton("Wrist ↑", Icons.Rounded.ArrowUpward, active = false, onPress = {}, onRelease = {}, modifier = cell)
-            JogButton("Wrist ↓", Icons.Rounded.ArrowDownward, active = false, onPress = {}, onRelease = {}, modifier = cell)
-            JogButton(
-                "Open", Icons.Rounded.OpenInFull,
-                active = holdKey == gripperKeyOf("open"),
-                onPress = { onGripperPress("open") },
-                onRelease = { onGripperRelease("open") },
-                modifier = cell
-            )
-            JogButton(
-                "Close", Icons.Rounded.CloseFullscreen,
-                active = holdKey == gripperKeyOf("close"),
-                onPress = { onGripperPress("close") },
-                onRelease = { onGripperRelease("close") },
-                modifier = cell
-            )
+        Jog("Forward", TeleopIcons.ArrowUp, "y", -1, at(layout.key(PadKey.Forward)))
+        Jog("Left", TeleopIcons.ArrowLeft, "x", 1, at(layout.key(PadKey.Left)))
+        Jog("Right", TeleopIcons.ArrowRight, "x", -1, at(layout.key(PadKey.Right)))
+        Jog("Back", TeleopIcons.ArrowDown, "y", 1, at(layout.key(PadKey.Back)))
+        Jog("Up", TeleopIcons.ArrowUpToLine, "z", 1, at(layout.key(PadKey.Up)))
+        Jog("Down", TeleopIcons.ArrowDownToLine, "z", -1, at(layout.key(PadKey.Down)))
+        // 夾爪按住才動；右手版 Open 在左、Close 在右
+        JogButton(
+            "Open", TeleopIcons.ArrowLeftAndRight,
+            active = holdKey == gripperKeyOf("open"),
+            onPress = { onGripperPress("open") },
+            onRelease = { onGripperRelease("open") },
+            modifier = at(layout.key(PadKey.Open))
+        )
+        JogButton(
+            "Close", TeleopIcons.ArrowsToLine,
+            active = holdKey == gripperKeyOf("close"),
+            onPress = { onGripperPress("close") },
+            onRelease = { onGripperRelease("close") },
+            modifier = at(layout.key(PadKey.Close))
+        )
+
+        // 速度：小標籤和軌道吃同一個 speed。onSpeed 是 null 就只能看、不能點
+        SpeedLabel(speed, at(layout.speedLabelCell))
+        SpeedSwitch(selected = speed, onSelect = onSpeed, modifier = at(layout.speedSwitch))
+    }
+}
+
+private fun speedName(speed: ButtonSpeed) = when (speed) {
+    ButtonSpeed.Fine -> "Fine"
+    ButtonSpeed.Coarse -> "Coarse"
+}
+
+// 十字中間的速度小標籤：白色 85% 的膠囊。不是按鍵；TalkBack 不讀它（軌道已經說了速度）
+@Composable
+private fun SpeedLabel(speed: ButtonSpeed, modifier: Modifier = Modifier) {
+    Box(modifier.clearAndSetSemantics { }, contentAlignment = Alignment.Center) {
+        Text(
+            speedName(speed),
+            style = TeleopType.plain,
+            color = TeleopColors.band,
+            fontSize = TeleopType.speedLabel,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            modifier = Modifier
+                .background(TeleopColors.speedLabelBg, CircleShape)
+                .padding(horizontal = TeleopMetrics.speedLabelPaddingH, vertical = TeleopMetrics.speedLabelPaddingV)
+        )
+    }
+}
+
+// Fine/Coarse 軌道。
+// onSelect == null：只顯示，不能點、沒有水波紋，TalkBack 只讀「Speed: Fine」。
+// onSelect != null：兩半是一組單選鈕（selectableGroup + RadioButton），TalkBack 唸「Fine，已選取」；
+//   點另一邊就呼叫 onSelect，點已經選中的那一邊什麼都不做（也沒有水波紋）。
+@Composable
+fun SpeedSwitch(
+    selected: ButtonSpeed,
+    modifier: Modifier = Modifier,
+    onSelect: ((ButtonSpeed) -> Unit)? = null
+) {
+    val track = modifier.background(TeleopColors.switchTrack, RoundedCornerShape(TeleopMetrics.corner))
+    val semantics = if (onSelect == null) {
+        Modifier.clearAndSetSemantics { contentDescription = "Speed: ${speedName(selected)}" }
+    } else {
+        Modifier.selectableGroup()
+    }
+    Row(track.then(semantics)) {
+        ButtonSpeed.entries.forEach { choice ->
+            SpeedSegment(choice, selected = choice == selected, onSelect = onSelect)
         }
     }
 }
 
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7FA, widthDp = 380, heightDp = 560)
+// 軌道的一半：選中的那一半畫一塊離邊 3、圓角 9 的藍色滑塊
+@Composable
+private fun RowScope.SpeedSegment(choice: ButtonSpeed, selected: Boolean, onSelect: ((ButtonSpeed) -> Unit)?) {
+    val tap = if (onSelect == null) {
+        Modifier
+    } else {
+        Modifier.selectable(
+            selected = selected,
+            interactionSource = remember { MutableInteractionSource() },
+            indication = if (selected) null else LocalIndication.current,   // 已選的那邊按了沒反應
+            role = Role.RadioButton,
+            onClick = { if (!selected) onSelect(choice) }
+        )
+    }
+    Box(Modifier.weight(1f).fillMaxHeight().then(tap), contentAlignment = Alignment.Center) {
+        if (selected) {
+            Box(
+                Modifier
+                    .matchParentSize()
+                    .padding(TeleopMetrics.switchInset)
+                    .background(TeleopColors.primary, RoundedCornerShape(TeleopMetrics.switchCorner))
+            )
+        }
+        Text(
+            speedName(choice),
+            style = TeleopType.plain,
+            color = if (selected) Color.White else TeleopColors.band,
+            fontSize = TeleopType.key,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF15803D, widthDp = 412, heightDp = 595)
 @Composable
 private fun ButtonPadPreview() {
-    ButtonPad(holdKey = "y-", onJogPress = { _, _ -> }, onJogRelease = { _, _ -> }, onGripperPress = {}, onGripperRelease = {}, modifier = Modifier.padding(16.dp))
+    ButtonPad(holdKey = "y-", onJogPress = { _, _ -> }, onJogRelease = { _, _ -> }, onGripperPress = {}, onGripperRelease = {})
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF15803D, widthDp = 380, heightDp = 520)
+@Composable
+private fun ButtonPadNarrowPreview() {
+    ButtonPad(holdKey = null, onJogPress = { _, _ -> }, onJogRelease = { _, _ -> }, onGripperPress = {}, onGripperRelease = {})
 }
 
 // ③ 底部三個按鈕（A-13 只做外觀，按了沒反應）

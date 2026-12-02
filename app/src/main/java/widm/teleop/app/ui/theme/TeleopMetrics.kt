@@ -55,6 +55,15 @@ object TeleopMetrics {
     val wordsSpacing = 4.dp    // 狀態大字和說明之間、說明各行之間
     val connectTapMin = 60.dp  // 點狀態文字開面板：點擊區最少這麼高
     val connectTapExtra = 8.dp // 點擊區比文字上下各多出這麼多（iOS 文字高 + 16）
+
+    // 按鍵區（ButtonPadLayout.kt，照 iOS ButtonPadLayout）
+    val padRowGap = 16.dp          // Up↔Down、Down↔Open/Close、Open/Close↔軌道、Open↔Close
+    val minTarget = 60.dp          // 縮小時每顆鍵最少這麼大
+    val minColumnGap = 8.dp        // 縮小時十字和 Up/Down 之間最少留的空
+    val keyIcon = 24.dp            // 按鍵圖示
+    val keyPaddingH = 4.dp         // 按鍵左右內距
+    val speedLabelPaddingH = 8.dp  // 十字中間的 Fine 小標籤
+    val speedLabelPaddingV = 3.dp
 }
 
 /** 字級的基準值。 */
@@ -81,6 +90,7 @@ object TeleopType {
     // ── 不縮放的 ──
     val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕
     val speedLabel = 15.sp
+    val autoSizeMin = 0.6f       // 按鍵字放不下時最多縮到 60%（iOS minimumScaleFactor）
 
     // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
     val plain = TextStyle(letterSpacing = 0.sp)
