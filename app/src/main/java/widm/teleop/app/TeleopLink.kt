@@ -27,7 +27,6 @@ private const val SILENCE_TIMEOUT_MS = 3_000L // 3 s of silence = link lost
 private const val KEEPALIVE_MS = 133L         // server ends a hold 750 ms after the last keepalive
 private const val RESET_RETRY_MS = 300L       // one retry after `busy`
 private const val RESET_TIMEOUT_MS = 10_000L  // give up waiting for the reset's answer
-private const val RESET_FAILED_SHOW_MS = 3_000L // how long the top bar says "Not reset"
 
 enum class LinkStatus { Disconnected, Connecting, Connected }
 
@@ -56,8 +55,6 @@ class TeleopLink {
 
     var releasing by mutableStateOf(false)               // estop_reset sent, waiting for its ack
         private set
-    var releaseRefused by mutableStateOf<String?>(null)  // reason of the last refused release
-        private set
     private var releaseSeq = 0L
     private var onReleased: (() -> Unit)? = null
 
@@ -80,10 +77,7 @@ class TeleopLink {
 
     var resetting by mutableStateOf(false)   // reset_scene sent, answer not back yet
         private set
-    var resetFailed by mutableStateOf(false)  // the last reset did not happen; shown for 3 s
-        private set
 
-    private val clearResetFailed = Runnable { resetFailed = false }
     private var resetSeq = 0L
     private var resetRetried = false
     private var onResetDone: (() -> Unit)? = null   // run once on the reset's `ok`; dropped by endReset (STOP, failure, link loss)
@@ -217,7 +211,6 @@ class TeleopLink {
      */
     fun estop(): Boolean {
         endRelease()
-        releaseRefused = null
         endHold()
         endReset()
         sendEstop()
@@ -233,7 +226,6 @@ class TeleopLink {
     /** Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok. */
     fun estopReset(onReleased: () -> Unit) {
         if (status != LinkStatus.Connected || releasing) return
-        releaseRefused = null
         send("estop_reset")
         releaseSeq = seq
         releasing = true
@@ -249,8 +241,6 @@ class TeleopLink {
     fun resetScene(onDone: (() -> Unit)? = null): Boolean {
         if (status != LinkStatus.Connected || holding || resetting) return false
         onResetDone = onDone
-        resetFailed = false
-        mainHandler.removeCallbacks(clearResetFailed)
         resetting = true
         resetRetried = false
         sendReset()
@@ -288,9 +278,6 @@ class TeleopLink {
     private fun failReset(why: String) {
         Log.w(TAG, "scene not reset: $why")
         endReset()
-        resetFailed = true
-        mainHandler.removeCallbacks(clearResetFailed)
-        mainHandler.postDelayed(clearResetFailed, RESET_FAILED_SHOW_MS)
     }
 
     private fun endHold() {
@@ -359,8 +346,6 @@ class TeleopLink {
                     if (ackStatus == "ok" || reason == "estop_not_active") {
                         serverEstop = false
                         done?.invoke()
-                    } else {
-                        releaseRefused = reason
                     }
                 }
             }
@@ -428,6 +413,5 @@ class TeleopLink {
         latencyMs = null
         stateAgeMs = null
         serverEstop = false
-        releaseRefused = null
     }
 }

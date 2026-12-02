@@ -37,12 +37,10 @@ object TeleopMetrics {
 
     // ── 不縮放的：直接是 dp ──
     val margin = 16.dp         // 左右邊界；按鍵之間
-    val padGap = 20.dp         // 十字鍵 → Up/Down；Back → Open/Close
     val corner = 12.dp         // 按鍵、Fine/Coarse 軌道、Release 按鈕
     val key = 88.dp            // 十字鍵
     val upDownWidth = 96.dp
     val upDownHeight = 128.dp
-    val gripperWidth = 182.dp  // Open、Close
     val gripperHeight = 72.dp
     val switchHeight = 60.dp   // Fine/Coarse 軌道
     val switchInset = 3.dp     // 選中的滑塊離軌道邊

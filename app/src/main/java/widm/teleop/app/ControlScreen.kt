@@ -20,26 +20,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.PanTool
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.ArrowDownward
-import androidx.compose.material.icons.rounded.ArrowUpward
-import androidx.compose.material.icons.rounded.CloseFullscreen
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
-import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material.icons.rounded.VerticalAlignBottom
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.runtime.getValue
@@ -57,7 +42,6 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,26 +67,17 @@ import widm.teleop.app.ui.theme.scaled
 import widm.teleop.app.ui.theme.scaledSp
 
 // 顏色集中處，之後要改色只改這邊
-private val StandbyBlue = Color(0xFF2563EB)
 private val ConnectedGreen = Color(0xFF16A34A)
 private val TextDark = Color(0xFF111827)
-private val BorderGray = Color(0xFFE5E7EB)
-private val PlateBg = Color(0xFFE2E8F0)
 private val TextMuted = Color(0xFF64748B)
 private val StopRed = Color(0xFFDC2626)
-private val StopYellow = Color(0xFFFACC15)
 private val PanelBg = Color(0xFFF8FAFC)
 private val CloseGray = Color(0xFFE2E8F0)
-private val EStopRed = Color(0xFFDC2626)
-private val HoldOrange = Color(0xFFF59E0B)
 
 // 中間區域的操作模式
-enum class ControlMode(val label: String) {
-    Buttons("Buttons"),
-    Camera("Camera")
-}
+enum class ControlMode { Buttons, Camera }
 
-// 整頁：由上到下 ① 頂部列 ② 分頁 ③ 按鈕模式／視角區 ④ 三個按鈕 ⑤ STOP
+// 整頁：由上到下 ① 頂部列 ② 操作區 ③ 間隙 ④ STOP ⑤ 系統導覽列
 @Composable
 fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
@@ -878,149 +853,6 @@ private fun TopBandPreview() {
     )
 }
 
-// 舊頂部列：3-2 起不用了，最後清理再刪
-@Composable
-fun TopBar(
-    modifier: Modifier = Modifier,
-    eStopped: Boolean = false,
-    resetting: Boolean,
-    resetFailed: Boolean,
-    canReset: Boolean,
-    linkStatus: LinkStatus,
-    onReset: () -> Unit,
-    onConnectedClick: () -> Unit
-) {
-    val progress = remember { Animatable(0f) }
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-    val currentOnReset by rememberUpdatedState(onReset)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(Color.White, RoundedCornerShape(12.dp))
-            .border(1.dp, BorderGray, RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // 左半邊：長按 2 秒重置場景（右邊 Connected 點一下還是開面板）
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .pointerInput(canReset) {
-                    if (!canReset) return@pointerInput
-                    detectTapGestures(onPress = {
-                        val job = scope.launch {
-                            progress.animateTo(1f, tween(durationMillis = 2000, easing = LinearEasing))
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            currentOnReset()
-                        }
-                        try {
-                            tryAwaitRelease()
-                        } finally {
-                            job.cancel()
-                            scope.launch { progress.snapTo(0f) }
-                        }
-                    })
-                },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val (pillText, pillColor) = when {
-                eStopped -> "E-stopped" to EStopRed
-                resetting -> "Resetting…" to HoldOrange
-                progress.value > 0f -> "Hold to reset" to StandbyBlue
-                resetFailed -> "Not reset" to EStopRed
-                else -> "Standby" to StandbyBlue
-            }
-            Text(
-                text = pillText,
-                color = Color.White,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium,
-                modifier = Modifier
-                    .background(pillColor, CircleShape)
-                    .padding(horizontal = 12.dp, vertical = 4.dp)
-            )
-            if (progress.value > 0f) {
-                Spacer(Modifier.width(8.dp))
-                CircularProgressIndicator(
-                    progress = { progress.value },
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.5.dp,
-                    color = StandbyBlue,
-                    trackColor = CloseGray
-                )
-            }
-        }
-
-        // 狀態點 + 連線狀態 + 箭頭
-        Row(
-            modifier = Modifier.clickable { onConnectedClick() },
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val (dotColor, linkText) = when (linkStatus) {
-                LinkStatus.Connected -> ConnectedGreen to "Connected"
-                LinkStatus.Connecting -> HoldOrange to "Connecting…"
-                LinkStatus.Disconnected -> TextMuted to "Disconnected"
-            }
-            Box(Modifier.size(8.dp).background(dotColor, CircleShape))
-            Spacer(Modifier.width(8.dp))
-            Text(linkText, color = TextDark, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.width(12.dp))
-            Text("›", color = TextDark, fontSize = 18.sp)
-        }
-    }
-}
-
-// 只在 Android Studio 預覽用，不會出現在 app 裡
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7FA)
-@Composable
-private fun TopBarPreview() {
-    TopBar(
-        Modifier.padding(16.dp),
-        resetting = false,
-        resetFailed = false,
-        canReset = true,
-        linkStatus = LinkStatus.Connected,
-        onReset = {},
-        onConnectedClick = {}
-    )
-}
-
-// 分頁：切換中間區域的模式
-@Composable
-private fun ModeTabs(
-    selected: ControlMode,
-    onSelect: (ControlMode) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(PlateBg, RoundedCornerShape(10.dp))
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        ControlMode.entries.forEach { m ->
-            val isSelected = m == selected
-            Text(
-                text = m.label,
-                color = if (isSelected) TextDark else TextMuted,
-                fontSize = 14.sp,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .weight(1f)
-                    .background(
-                        if (isSelected) Color.White else Color.Transparent,
-                        RoundedCornerShape(8.dp)
-                    )
-                    .clickable { onSelect(m) }
-                    .padding(vertical = 8.dp)
-            )
-        }
-    }
-}
-
 // 按住才動的按鍵（Figma O17／O17a）：按下送 start，放開送 stop。手勢的部分跟 A-24 一字不差
 @Composable
 private fun JogButton(
@@ -1226,79 +1058,6 @@ private fun ButtonPadNarrowPreview() {
     ButtonPad(holdKey = null, onJogPress = { _, _ -> }, onJogRelease = { _, _ -> }, onGripperPress = {}, onGripperRelease = {})
 }
 
-// ③ 底部三個按鈕（A-13 只做外觀，按了沒反應）
-@Composable
-fun BottomButtons(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        ActionButton(label = "Record", highlighted = true, modifier = Modifier.weight(1f)) {
-            Box(Modifier.size(14.dp).border(2.dp, StandbyBlue, CircleShape))
-        }
-        ActionButton(label = "Reset", modifier = Modifier.weight(1f)) {
-            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-        ActionButton(label = "Settings", modifier = Modifier.weight(1f)) {
-            Icon(Icons.Outlined.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-        }
-    }
-}
-
-// 三個按鈕長得差不多，寫成一個共用的函式
-@Composable
-private fun ActionButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    highlighted: Boolean = false,
-    icon: @Composable () -> Unit
-) {
-    val color = if (highlighted) StandbyBlue else TextDark
-    OutlinedButton(
-        onClick = { /* A-13 只做外觀 */ },
-        modifier = modifier.height(48.dp),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(
-            if (highlighted) 2.dp else 1.dp,
-            if (highlighted) StandbyBlue else BorderGray
-        ),
-        colors = ButtonDefaults.outlinedButtonColors(
-            containerColor = Color.White,
-            contentColor = color
-        ),
-        contentPadding = PaddingValues(horizontal = 8.dp)
-    ) {
-        icon()
-        Spacer(Modifier.width(8.dp))
-        Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-// ④ STOP：黃色外框 + 紅色大按鈕（急停功能之後的票再做）
-@Composable
-fun StopButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(StopYellow, RoundedCornerShape(16.dp))
-            .padding(8.dp)
-    ) {
-        Button(
-            onClick = onClick,
-            modifier = Modifier.fillMaxWidth().height(72.dp),
-            shape = RoundedCornerShape(10.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = StopRed,
-                contentColor = Color.White
-            )
-        ) {
-            Icon(Icons.Outlined.PanTool, contentDescription = null, modifier = Modifier.size(26.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("STOP", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
 // STOP 區：滿版紅條，沒有圓角和黃框（Figma STOP band）
 @Composable
 fun StopBand(scale: Float, onClick: () -> Unit, modifier: Modifier = Modifier) {
@@ -1316,15 +1075,6 @@ fun StopBand(scale: Float, onClick: () -> Unit, modifier: Modifier = Modifier) {
             fontSize = TeleopType.stop.scaledSp(scale),
             fontWeight = FontWeight.Black
         )
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7FA, widthDp = 380)
-@Composable
-private fun BottomPreview() {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        BottomButtons()
-        StopButton(onClick = {})
     }
 }
 
