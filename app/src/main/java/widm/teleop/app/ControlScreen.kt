@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Settings
@@ -109,6 +110,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnect by rememberSaveable { mutableStateOf(false) }
     // 連線頁位址欄裡的字（還沒按 Connect 前不存）
     var addressText by rememberSaveable { mutableStateOf("") }
+    // 連線頁的「連不上」（S1）：從連線頁按 Connect 開始的嘗試，失敗了就顯示（3-7b）
+    var attempt by remember { mutableStateOf(ConnectAttempt()) }
     // 開發用設定頁（只有 Mode；只在 debug build 打得開）
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var eStopped by rememberSaveable { mutableStateOf(false) }
@@ -136,6 +139,20 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     // 在連線頁按了 Connect：真的連上（Connected）才回操作畫面；連線中留在連線頁（iOS 一樣）
     LaunchedEffect(link.status) {
         if (showConnect && link.status == LinkStatus.Connected) showConnect = false
+    }
+
+    // 連線狀態每次改變都告訴 attempt（要知道「從哪裡變成什麼」，才分得出「還沒連上就斷了」）
+    LaunchedEffect(link) {
+        var previous = link.status
+        snapshotFlow { link.status }.collect { now ->
+            attempt = attempt.linkChanged(previous, now)
+            previous = now
+        }
+    }
+
+    // 離開連線頁就不再等那次嘗試的結果（之後失敗也不算 S1）
+    LaunchedEffect(showConnect) {
+        if (!showConnect) attempt = attempt.leftPage()
     }
 
     // 連線頁的 Back 和系統返回手勢：回操作畫面，連線狀態不變
@@ -190,11 +207,16 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         val scale = maxHeight.value / TeleopMetrics.referenceHeight
 
         if (showConnect) {
-            // 連線頁（S1d）：Connect 成功才存位址；位址讀不懂就什麼都不做（不會當掉；S1 的提示在 3-7b）
+            // 連線頁（S1d／S1）：位址讀得懂才連、才存；讀不懂或這次沒連上，顯示 S1 的錯誤
             ConnectScreen(
                 address = addressText,
-                onAddressChange = { addressText = it },
-                onConnect = { if (link.connect(addressText)) addressStore.save(addressText) },
+                error = attempt.error,
+                onAddressChange = { addressText = it },   // 改字不清錯誤（iOS 一樣）
+                onConnect = {
+                    val accepted = link.connect(addressText)
+                    attempt = attempt.pressedConnect(accepted)
+                    if (accepted) addressStore.save(addressText)
+                },
                 onBack = { showConnect = false },
                 onStop = { pressStop() }
             )

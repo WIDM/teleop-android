@@ -32,7 +32,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +49,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
 import widm.teleop.app.ui.theme.TeleopType
 
 /**
- * 連線頁（Figma S1d）：輸入 server 位址、Connect、Back；Practice without a robot 先變灰；最下面一樣有 STOP。
+ * 連線頁（Figma S1d；連不上時 S1）：輸入 server 位址、Connect、Back；Practice without a robot 先變灰；最下面一樣有 STOP。
  * 全螢幕，不是蓋在操作畫面上的面板。數值都不縮放（S1 的 STOP 是 72 高、字 26）。
  *
  * 只負責畫和回報按了什麼；連線、存位址、什麼時候回操作畫面都由 ControlScreen 決定。
@@ -55,6 +57,7 @@ import widm.teleop.app.ui.theme.TeleopType
 @Composable
 fun ConnectScreen(
     address: String,
+    error: Boolean,
     onAddressChange: (String) -> Unit,
     onConnect: () -> Unit,
     onBack: () -> Unit,
@@ -104,7 +107,18 @@ fun ConnectScreen(
                     color = TeleopColors.textSecondary,
                     fontSize = TeleopType.fieldLabel
                 )
-                AddressField(address, onAddressChange, onGo = connect)
+                AddressField(address, onAddressChange, onGo = connect, error = error)
+                // S1：連不上（橘字，在位址欄下面）。出現時 TalkBack 會主動唸出來
+                if (error) {
+                    Text(
+                        "Could not connect to that address.",
+                        style = TeleopType.plain,
+                        color = TeleopColors.statusAmber,
+                        fontSize = TeleopType.fieldLabel,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
                 Row(
                     Modifier
                         .fillMaxWidth()
@@ -135,9 +149,9 @@ fun ConnectScreen(
     }
 }
 
-// 位址欄：高 48、圓角 12、左右 12、淡灰底；等寬字 16；沒打字時灰色提示 192.168.0.10:8765
+// 位址欄：高 48、圓角 12、左右 12、淡灰底（連不上時橘色）；等寬字 16；沒打字時灰色提示 192.168.0.10:8765
 @Composable
-private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: () -> Unit) {
+private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: () -> Unit, error: Boolean) {
     val textStyle = TeleopType.plain.copy(
         color = TeleopColors.band,
         fontSize = TeleopType.connectButton,
@@ -165,7 +179,7 @@ private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: (
                     .fillMaxWidth()
                     .height(TeleopMetrics.fieldHeight)
                     .clip(RoundedCornerShape(TeleopMetrics.corner))
-                    .background(TeleopColors.fieldBg)
+                    .background(if (error) TeleopColors.fieldError else TeleopColors.fieldBg)   // S1：橘色 15%
                     .padding(horizontal = TeleopMetrics.fieldPadding),
                 contentAlignment = Alignment.CenterStart
             ) {
@@ -213,5 +227,11 @@ private fun PageButton(
 @Preview(widthDp = 412, heightDp = 879)
 @Composable
 private fun ConnectScreenPreview() {
-    ConnectScreen(address = "", onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+    ConnectScreen(address = "", error = false, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+}
+
+@Preview(widthDp = 412, heightDp = 879)
+@Composable
+private fun ConnectFailedPreview() {
+    ConnectScreen(address = "192.168.0.10:8765", error = true, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
 }
