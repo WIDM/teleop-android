@@ -44,4 +44,10 @@ object TeleopColors {
     val settingsSeparator = Color(0xFFE8E8E8)  // 列之間的線
     val settingsCheck = Color(0xFF0088FF)      // 選中的打勾
     val settingsDisabled = band.copy(alpha = 0.4f)  // 不能選的列（S6c 的 Start practice）
+
+    // 連線頁（Figma S1d／S1／S1a）
+    val fieldBg = textSecondary.copy(alpha = 0.08f)       // 位址欄底
+    val fieldError = statusAmber.copy(alpha = 0.15f)      // 位址欄底，連不上時（S1，3-7b）
+    val fieldPlaceholder = band.copy(alpha = 0.35f)       // 位址欄的灰色提示 192.168.0.10:8765
+    val disabledBorder = band.copy(alpha = 0.2f)          // 不能按的按鈕的框（Practice without a robot）
 }

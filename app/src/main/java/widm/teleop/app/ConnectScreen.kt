@@ -1,0 +1,217 @@
+package widm.teleop.app
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.tooling.preview.Preview
+import widm.teleop.app.ui.theme.TeleopColors
+import widm.teleop.app.ui.theme.TeleopMetrics
+import widm.teleop.app.ui.theme.TeleopType
+
+/**
+ * 連線頁（Figma S1d）：輸入 server 位址、Connect、Back；Practice without a robot 先變灰；最下面一樣有 STOP。
+ * 全螢幕，不是蓋在操作畫面上的面板。數值都不縮放（S1 的 STOP 是 72 高、字 26）。
+ *
+ * 只負責畫和回報按了什麼；連線、存位址、什麼時候回操作畫面都由 ControlScreen 決定。
+ */
+@Composable
+fun ConnectScreen(
+    address: String,
+    onAddressChange: (String) -> Unit,
+    onConnect: () -> Unit,
+    onBack: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    // 按 Connect（或鍵盤的 Go）時順手收起鍵盤，才看得到結果
+    val keyboard = LocalSoftwareKeyboardController.current
+    val connect = { keyboard?.hide(); onConnect() }
+
+    // 鍵盤出來時整頁往上縮，STOP 跟著留在鍵盤上面，一直按得到
+    Column(modifier.fillMaxSize().background(TeleopColors.settingsBg).imePadding()) {
+        Column(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.statusBars)
+                .verticalScroll(rememberScrollState())
+                .padding(
+                    start = TeleopMetrics.margin,
+                    end = TeleopMetrics.margin,
+                    top = TeleopMetrics.connectTop
+                ),
+            verticalArrangement = Arrangement.spacedBy(TeleopMetrics.connectGap)
+        ) {
+            Text(
+                "Connect",
+                style = TeleopType.plain,
+                color = TeleopColors.band,
+                fontSize = TeleopType.connectTitle,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.semantics { heading() }
+            )
+
+            // 白色卡片：Server address、位址欄、Connect／Back
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(TeleopMetrics.corner))
+                    .background(Color.White)
+                    .padding(TeleopMetrics.cardPadding),
+                verticalArrangement = Arrangement.spacedBy(TeleopMetrics.cardGap)
+            ) {
+                Text(
+                    "Server address",
+                    style = TeleopType.plain,
+                    color = TeleopColors.textSecondary,
+                    fontSize = TeleopType.fieldLabel
+                )
+                AddressField(address, onAddressChange, onGo = connect)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = TeleopMetrics.connectButtonsTop),
+                    horizontalArrangement = Arrangement.spacedBy(TeleopMetrics.cardGap)
+                ) {
+                    PageButton(
+                        "Connect", onClick = connect, modifier = Modifier.weight(1f),
+                        fill = TeleopColors.primary, textColor = Color.White
+                    )
+                    PageButton(
+                        "Back", onClick = onBack, modifier = Modifier.weight(1f),
+                        fill = Color.White, textColor = TeleopColors.band, border = TeleopColors.keyBorder
+                    )
+                }
+            }
+
+            // 練習模式還沒做：照 Figma 放著，但變灰、不能按（TalkBack 唸成停用）
+            PageButton(
+                "Practice without a robot", onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
+                fill = Color.White, textColor = TeleopColors.settingsDisabled, border = TeleopColors.disabledBorder
+            )
+        }
+
+        // STOP：72 高、字 26（scale = 1 就是不縮放）；上面沒有間隙
+        StopBand(scale = 1f, onClick = onStop)
+        Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
+    }
+}
+
+// 位址欄：高 48、圓角 12、左右 12、淡灰底；等寬字 16；沒打字時灰色提示 192.168.0.10:8765
+@Composable
+private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: () -> Unit) {
+    val textStyle = TeleopType.plain.copy(
+        color = TeleopColors.band,
+        fontSize = TeleopType.connectButton,
+        fontFamily = FontFamily.Monospace
+    )
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = textStyle,
+        cursorBrush = SolidColor(TeleopColors.primary),
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Uri,     // 有數字、點、冒號
+            imeAction = ImeAction.Go
+        ),
+        keyboardActions = KeyboardActions(onGo = { onGo() }),   // 鍵盤上的 Go = 按 Connect（iOS 一樣）
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { contentDescription = "Server address" },
+        decorationBox = { inner ->
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(TeleopMetrics.fieldHeight)
+                    .clip(RoundedCornerShape(TeleopMetrics.corner))
+                    .background(TeleopColors.fieldBg)
+                    .padding(horizontal = TeleopMetrics.fieldPadding),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                if (value.isEmpty()) {
+                    Text("192.168.0.10:8765", style = textStyle.copy(color = TeleopColors.fieldPlaceholder))
+                }
+                inner()
+            }
+        }
+    )
+}
+
+// 連線頁的按鈕：高 48、圓角 12、字 Medium 16 置中；border 不是 null 就畫 1.5 的內框
+@Composable
+private fun PageButton(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    fill: Color,
+    textColor: Color,
+    border: Color? = null,
+    enabled: Boolean = true
+) {
+    val shape = RoundedCornerShape(TeleopMetrics.corner)
+    Box(
+        modifier
+            .height(TeleopMetrics.fieldHeight)
+            .clip(shape)
+            .background(fill)
+            .then(if (border != null) Modifier.border(TeleopMetrics.keyBorder, border, shape) else Modifier)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label,
+            style = TeleopType.plain,
+            color = textColor,
+            fontSize = TeleopType.connectButton,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1
+        )
+    }
+}
+
+@Preview(widthDp = 412, heightDp = 879)
+@Composable
+private fun ConnectScreenPreview() {
+    ConnectScreen(address = "", onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+}

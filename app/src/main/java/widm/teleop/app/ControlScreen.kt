@@ -50,6 +50,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.activity.compose.BackHandler
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Settings
@@ -102,6 +105,10 @@ enum class ControlMode(val label: String) {
 @Composable
 fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
+    // 連線頁（S1d）：全螢幕，蓋掉操作畫面
+    var showConnect by rememberSaveable { mutableStateOf(false) }
+    // 連線頁位址欄裡的字（還沒按 Connect 前不存）
+    var addressText by rememberSaveable { mutableStateOf("") }
     // 開發用設定頁（只有 Mode；只在 debug build 打得開）
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var eStopped by rememberSaveable { mutableStateOf(false) }
@@ -111,11 +118,45 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     // 急停的原因（O13 You pressed stop／O17b The server stopped the arm）；沒急停時是 null
     var stopCause by rememberSaveable { mutableStateOf<StopCause?>(null) }
     val link = remember { TeleopLink() }
+    val context = LocalContext.current
+    val addressStore = remember { ServerAddressStore.forContext(context) }
+
+    // 手機在急停時，連上任何 server（換 server、回前景重連）都先送 estop（PROTOCOL，Thomas F4）
+    val stoppedNow by rememberUpdatedState(eStopped)
+    SideEffect { link.isPhoneStopped = { stoppedNow } }
 
     // Connect while the app is on screen; going to the background closes the link (and stops any hold).
+    // 用存下來的位址連；沒存過就不連，操作畫面顯示 Not connected（iOS 一樣，Thomas F5）
     LifecycleStartEffect(link) {
-        link.connect(DEFAULT_SERVER_URL)
+        val saved = addressStore.load()
+        if (saved.isNotEmpty()) link.connect(saved)
         onStopOrDispose { link.close() }
+    }
+
+    // 在連線頁按了 Connect：真的連上（Connected）才回操作畫面；連線中留在連線頁（iOS 一樣）
+    LaunchedEffect(link.status) {
+        if (showConnect && link.status == LinkStatus.Connected) showConnect = false
+    }
+
+    // 連線頁的 Back 和系統返回手勢：回操作畫面，連線狀態不變
+    BackHandler(enabled = showConnect) { showConnect = false }
+
+    // 沒連上時點狀態文字（Tap here to choose a server）：打開連線頁，位址欄放上次存的位址（Thomas F1）
+    fun openConnect() {
+        showConnection = false
+        showSettings = false
+        addressText = addressStore.load()
+        showConnect = true
+    }
+
+    // STOP（操作畫面和連線頁同一個）：急停優先，順手關掉面板、設定頁、連線頁
+    fun pressStop() {
+        showConnection = false
+        showSettings = false
+        showConnect = false
+        link.estop()
+        if (!eStopped) stopCause = StopCause.Button   // 已經急停時不改原因（iOS 一樣）
+        eStopped = true
     }
 
     // The server can stop on its own (another client, a safety rule): show the E-stop screen then too.
@@ -124,6 +165,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         if (link.serverEstopCount > 0) {
             showConnection = false
             showSettings = false
+            showConnect = false      // 急停畫面不能被蓋住（iOS 一樣）
             // 已經是急停（例如自己按了 STOP、server 回報 estop）就不改原因
             if (!eStopped) stopCause = StopCause.Server
             eStopped = true
@@ -147,147 +189,152 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         // 跟 iOS 一樣：螢幕高度 / 874。Pixel 8 大約是 1.046
         val scale = maxHeight.value / TeleopMetrics.referenceHeight
 
-        Column(Modifier.fillMaxSize()) {
-            // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                Column(Modifier.fillMaxSize()) {
-                    // ① 頂部列：狀態列 + 64
-                    TopBand(
-                        scale = scale,
-                        linkStatus = link.status,
-                        mode = mode,
-                        // 急停時也可以重置（Thomas，跟 iOS 一樣）；Release 等回覆時不行，免得兩個出口同時跑
-                        canReset = link.status == LinkStatus.Connected && !link.holding && !link.resetting && !link.releasing,
-                        onReset = {
-                            if (eStopped) {
-                                // 送出時就是急停：重置的 ok 回來才解除（PROTOCOL）。之後按 STOP 會丟掉這個 onDone
-                                link.resetScene(onDone = { eStopped = false; stopCause = null })
-                            } else {
-                                // 急停前送出的重置：回來時不能解除急停，所以不傳 onDone
-                                link.resetScene()
-                            }
-                        },
-                        // 齒輪：debug build 點了打開開發用設定頁；按住按鍵時不開（iOS 一樣）；release build 不做事
-                        onGear = if (BuildConfig.DEBUG) ({
-                            if (!link.holding) {
-                                showConnection = false
-                                showSettings = true
-                            }
-                        }) else null,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.statusBars)
-                            .height(TeleopMetrics.topBandExtra.scaled(scale))
-                    )
+        if (showConnect) {
+            // 連線頁（S1d）：Connect 成功才存位址；位址讀不懂就什麼都不做（不會當掉；S1 的提示在 3-7b）
+            ConnectScreen(
+                address = addressText,
+                onAddressChange = { addressText = it },
+                onConnect = { if (link.connect(addressText)) addressStore.save(addressText) },
+                onBack = { showConnect = false },
+                onStop = { pressStop() }
+            )
+        } else {
+            Column(Modifier.fillMaxSize()) {
+                // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    Column(Modifier.fillMaxSize()) {
+                        // ① 頂部列：狀態列 + 64
+                        TopBand(
+                            scale = scale,
+                            linkStatus = link.status,
+                            mode = mode,
+                            // 急停時也可以重置（Thomas，跟 iOS 一樣）；Release 等回覆時不行，免得兩個出口同時跑
+                            canReset = link.status == LinkStatus.Connected && !link.holding && !link.resetting && !link.releasing,
+                            onReset = {
+                                if (eStopped) {
+                                    // 送出時就是急停：重置的 ok 回來才解除（PROTOCOL）。之後按 STOP 會丟掉這個 onDone
+                                    link.resetScene(onDone = { eStopped = false; stopCause = null })
+                                } else {
+                                    // 急停前送出的重置：回來時不能解除急停，所以不傳 onDone
+                                    link.resetScene()
+                                }
+                            },
+                            // 齒輪：debug build 點了打開開發用設定頁；按住按鍵時不開（iOS 一樣）；release build 不做事
+                            onGear = if (BuildConfig.DEBUG) ({
+                                if (!link.holding) {
+                                    showConnection = false
+                                    showSettings = true
+                                }
+                            }) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.statusBars)
+                                .height(TeleopMetrics.topBandExtra.scaled(scale))
+                        )
 
-                    // ② 操作區：顏色跟著狀態；裡面只留內容，遮罩和面板搬到外層
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .background(screen.color)
-                    ) {
-                        when {
-                            // 按鈕模式（O17／O17a／O17b）：上面狀態列，下面接按鍵區。急停時按鍵還在，但按了不送東西
-                            mode == ControlMode.Buttons -> Column(Modifier.fillMaxSize()) {
-                                StateStrip(
+                        // ② 操作區：顏色跟著狀態；裡面只留內容，遮罩和面板搬到外層
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .background(screen.color)
+                        ) {
+                            when {
+                                // 按鈕模式（O17／O17a／O17b）：上面狀態列，下面接按鍵區。急停時按鍵還在，但按了不送東西
+                                mode == ControlMode.Buttons -> Column(Modifier.fillMaxSize()) {
+                                    StateStrip(
+                                        word = screen.word,
+                                        details = screen.details,
+                                        tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
+                                                   else "Open connection panel",
+                                        // 急停時不能點（不開面板，也不是按鈕）
+                                        onTap = if (eStopped) null else ({ if (link.status == LinkStatus.Disconnected) openConnect() else showConnection = true }),
+                                        scale = scale,
+                                        release = if (!eStopped) null else ({
+                                            ReleaseButton(
+                                                scale = scale,
+                                                onRelease = {
+                                                    link.estopReset(onReleased = { eStopped = false; stopCause = null })
+                                                }
+                                            )
+                                        })
+                                    )
+                                    // 按鍵區：左右 16 和垂直置中都由 buttonPadLayout() 算
+                                    ButtonPad(
+                                        holdKey = link.holdKey,
+                                        // 急停時按下不送任何東西（iOS 一樣）。server 的急停可能已經被重置解除了，不能只靠 serverEstop
+                                        onJogPress = { axis, dir -> if (!eStopped) link.jogStart(axis, dir) },
+                                        onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
+                                        onGripperPress = { if (!eStopped) link.gripperStart(it) },
+                                        onGripperRelease = { link.gripperRelease(it) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxWidth(),
+                                        // 點了會切換顯示，但送出的速度不變（見上面 speed 的註解）
+                                        speed = speed,
+                                        onSpeed = { speed = it }
+                                    )
+                                }
+                                // Camera 模式（O1／O2／O3b／O13 的手機模式版面）：只有狀態文字，示意圖的位置先空著。
+                                // 沒有按鍵，急停也沒有 Release（照 O13，Thomas E5）
+                                else -> PhoneSurface(
                                     word = screen.word,
                                     details = screen.details,
                                     tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
                                                else "Open connection panel",
-                                    // 急停時不能點（不開面板，也不是按鈕）
-                                    onTap = if (eStopped) null else ({ showConnection = true }),
-                                    scale = scale,
-                                    release = if (!eStopped) null else ({
-                                        ReleaseButton(
-                                            scale = scale,
-                                            onRelease = {
-                                                link.estopReset(onReleased = { eStopped = false; stopCause = null })
-                                            }
-                                        )
-                                    })
-                                )
-                                // 按鍵區：左右 16 和垂直置中都由 buttonPadLayout() 算
-                                ButtonPad(
-                                    holdKey = link.holdKey,
-                                    // 急停時按下不送任何東西（iOS 一樣）。server 的急停可能已經被重置解除了，不能只靠 serverEstop
-                                    onJogPress = { axis, dir -> if (!eStopped) link.jogStart(axis, dir) },
-                                    onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
-                                    onGripperPress = { if (!eStopped) link.gripperStart(it) },
-                                    onGripperRelease = { link.gripperRelease(it) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxWidth(),
-                                    // 點了會切換顯示，但送出的速度不變（見上面 speed 的註解）
-                                    speed = speed,
-                                    onSpeed = { speed = it }
+                                    onTap = if (eStopped) null else ({ if (link.status == LinkStatus.Disconnected) openConnect() else showConnection = true }),
+                                    scale = scale
                                 )
                             }
-                            // Camera 模式（O1／O2／O3b／O13 的手機模式版面）：只有狀態文字，示意圖的位置先空著。
-                            // 沒有按鍵，急停也沒有 Release（照 O13，Thomas E5）
-                            else -> PhoneSurface(
-                                word = screen.word,
-                                details = screen.details,
-                                tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
-                                           else "Open connection panel",
-                                onTap = if (eStopped) null else ({ showConnection = true }),
-                                scale = scale
-                            )
                         }
+                    }
+
+                    if (showConnection) {
+                        // 變暗遮罩：蓋住頂部列和操作區，點了關面板
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .background(Color.Black.copy(alpha = 0.35f))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null      // 點了不要出現水波紋
+                                ) { showConnection = false }
+                        )
+                        // 面板：貼底，左右留 16（跟改之前一樣）
+                        ConnectionPanel(
+                            onClose = { showConnection = false },
+                            latencyMs = link.latencyMs,
+                            stateAgeMs = link.stateAgeMs,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { /* 吃掉點擊，什麼都不做 */ }
+                                .padding(horizontal = TeleopMetrics.margin)
+                        )
+                    }
+
+                    if (showSettings) {
+                        // 開發用設定頁：蓋住頂部列和操作區；間隙和 STOP 在外面，照常可以按
+                        SettingsPanel(
+                            mode = mode,
+                            onSelect = { mode = it },
+                            onDone = { showSettings = false },
+                            modifier = Modifier.matchParentSize()
+                        )
                     }
                 }
 
-                if (showConnection) {
-                    // 變暗遮罩：蓋住頂部列和操作區，點了關面板
-                    Box(
-                        Modifier
-                            .matchParentSize()
-                            .background(Color.Black.copy(alpha = 0.35f))
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null      // 點了不要出現水波紋
-                            ) { showConnection = false }
-                    )
-                    // 面板：貼底，左右留 16（跟改之前一樣）
-                    ConnectionPanel(
-                        onClose = { showConnection = false },
-                        latencyMs = link.latencyMs,
-                        stateAgeMs = link.stateAgeMs,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { /* 吃掉點擊，什麼都不做 */ }
-                            .padding(horizontal = TeleopMetrics.margin)
-                    )
-                }
+                // ③ 間隙
+                Spacer(Modifier.height(TeleopMetrics.gap.scaled(scale)))
 
-                if (showSettings) {
-                    // 開發用設定頁：蓋住頂部列和操作區；間隙和 STOP 在外面，照常可以按
-                    SettingsPanel(
-                        mode = mode,
-                        onSelect = { mode = it },
-                        onDone = { showSettings = false },
-                        modifier = Modifier.matchParentSize()
-                    )
-                }
+                // ④ STOP 區
+                StopBand(scale = scale, onClick = { pressStop() })
+
+                // ⑤ 系統導覽列：只留空間，顏色就是外層的 band
+                Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
             }
-
-            // ③ 間隙
-            Spacer(Modifier.height(TeleopMetrics.gap.scaled(scale)))
-
-            // ④ STOP 區
-            StopBand(scale = scale, onClick = {
-                showConnection = false   // 急停優先：順手關掉面板
-                showSettings = false
-                link.estop()
-                if (!eStopped) stopCause = StopCause.Button   // 已經急停時不改原因（iOS 一樣）
-                eStopped = true
-            })
-
-            // ⑤ 系統導覽列：只留空間，顏色就是外層的 band
-            Spacer(Modifier.windowInsetsBottomHeight(WindowInsets.navigationBars))
         }
     }
 }

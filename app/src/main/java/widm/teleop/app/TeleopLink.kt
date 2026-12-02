@@ -18,6 +18,7 @@ import org.json.JSONObject
 
 // Emulator: 10.0.2.2 is the computer running the emulator.
 // 8766 is the S4 server, reached through an SSH tunnel on that computer.
+// 模擬器連電腦上的假 server 用的位址。A-25 起不再拿來自動連，只剩 Connection 面板的位址欄顯示它
 const val DEFAULT_SERVER_URL = "ws://10.0.2.2:8766"
 private const val TAG = "TeleopLink"
 private const val TICK_MS = 500L              // send `test` twice a second
@@ -106,9 +107,18 @@ class TeleopLink {
         }
     }
 
-    fun connect(url: String) {
+    /**
+     * 手機是不是在急停狀態（ControlScreen 的 eStopped）。收到 welcome 時用它決定要不要先送 `estop`。
+     */
+    var isPhoneStopped: () -> Boolean = { false }
+
+    /**
+     * 連到 [address]（`host:port`，可以有 `ws://`）。位址讀不懂就什麼都不做、回 false（目前的連線也不動）。
+     */
+    fun connect(address: String): Boolean {
+        val url = serverUrlOf(address) ?: return false
         close()
-        address = url.removePrefix("ws://")
+        this.address = address.trim().removePrefix("ws://")
         seq = 0
         gotWelcome = false
         status = LinkStatus.Connecting
@@ -117,6 +127,7 @@ class TeleopLink {
         lastStateAt = 0L                                  
         socket = client.newWebSocket(Request.Builder().url(url).build(), Listener())
         mainHandler.postDelayed(tick, TICK_MS)            
+        return true
     }
 
     fun close() {
@@ -281,7 +292,11 @@ class TeleopLink {
         val type = msg.optString("type")
         if (type != "state" && type != "test") Log.d(TAG, "<- $msg")
         when (type) {
-            "welcome" -> gotWelcome = true
+            "welcome" -> {
+                gotWelcome = true
+                // 急停中連上：welcome 後第一件事送 estop（PROTOCOL）。之後 server 的 state 會回 estop: true
+                firstMessagesAfterWelcome(isPhoneStopped()).forEach { send(it) }
+            }
             "state" -> {
                 lastStateAt = lastHeardAt
                 val estop = msg.optJSONObject("payload")?.optBoolean("estop") ?: false

@@ -83,6 +83,15 @@ object TeleopMetrics {
     val settingsHeaderGap = 10.dp   // 區段標題 → 卡片
     val settingsCheck = 20.dp       // 選中的打勾
     val settingsSeparator = 1.dp
+
+    // 連線頁（Figma S1d）：都不縮放
+    val connectTop = 12.dp         // 狀態列 → 標題
+    val connectGap = 12.dp         // 標題 → 卡片 → Practice
+    val cardPadding = 16.dp        // 卡片內距
+    val cardGap = 8.dp             // 卡片裡各塊之間；Connect ↔ Back
+    val fieldHeight = 48.dp        // 位址欄、按鈕
+    val fieldPadding = 12.dp       // 位址欄左右
+    val connectButtonsTop = 4.dp   // 位址欄 → 按鈕多出來的 4
 }
 
 /** 字級的基準值。 */
@@ -118,6 +127,11 @@ object TeleopType {
     val settingsTitle = 20.sp       // Settings（Bold）
     val settingsDone = 16.sp        // Done（Regular）
     val settingsRow = 17.sp         // 列的字（Regular）、區段標題 Control（Medium）
+
+    // 連線頁（Figma S1d）
+    val connectTitle = 28.sp        // Connect（Bold）
+    val connectButton = 16.sp       // 按鈕（Medium）、位址（等寬）
+    val fieldLabel = 14.sp          // Server address（Regular）
 
     // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
     val plain = TextStyle(letterSpacing = 0.sp)
