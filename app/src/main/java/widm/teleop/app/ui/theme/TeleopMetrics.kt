@@ -29,6 +29,7 @@ object TeleopMetrics {
     val stripSpacing = 6f      // 按鈕模式狀態列裡各塊之間
     val statusRowSpacing = 3f  // REC 那行和 Hold to reset 那行之間
     val releaseHeight = 60f    // Release, keep scene 按鈕的高度
+    val stripHeight = 96f      // 按鈕模式的狀態列（Ready、Moving…那塊）
 
     // ── 不縮放的：直接是 dp ──
     val margin = 16.dp         // 左右邊界；按鍵之間
@@ -51,6 +52,9 @@ object TeleopMetrics {
     val gearToRow = 4.dp       // 齒輪右緣 → 狀態列
     val bandEnd = 12.dp        // 狀態列右緣 → 螢幕右緣
     val hintRowSpacing = 8.dp  // Hold to reset、圓點、模式標籤之間
+    val wordsSpacing = 4.dp    // 狀態大字和說明之間、說明各行之間
+    val connectTapMin = 60.dp  // 點狀態文字開面板：點擊區最少這麼高
+    val connectTapExtra = 8.dp // 點擊區比文字上下各多出這麼多（iOS 文字高 + 16）
 }
 
 /** 字級的基準值。 */
@@ -71,6 +75,8 @@ object TeleopType {
     val hintMin = 12f            // REC 那行
     val chipMin = 12f
     val holdToResetMin = 11f
+    val stateWordButtonsMin = 24f
+    val stateDetailButtonsMin = 13f
 
     // ── 不縮放的 ──
     val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕

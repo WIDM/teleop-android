@@ -40,6 +40,8 @@ fun gripperKeyOf(action: String) = "gripper-$action"
 class TeleopLink {
     var status by mutableStateOf(LinkStatus.Disconnected)
         private set
+    var address by mutableStateOf("")   // host:port of the last connect(), without ws:// (shown while connecting)
+        private set
     var latencyMs by mutableStateOf<Long?>(null)   // last round trip of `test`
         private set
     var stateAgeMs by mutableStateOf<Long?>(null)  // time since the last `state`
@@ -105,6 +107,7 @@ class TeleopLink {
 
     fun connect(url: String) {
         close()
+        address = url.removePrefix("ws://")
         seq = 0
         gotWelcome = false
         status = LinkStatus.Connecting

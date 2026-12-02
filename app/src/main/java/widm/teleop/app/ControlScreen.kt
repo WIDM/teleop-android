@@ -60,6 +60,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleStartEffect
 import widm.teleop.app.ui.theme.TeleopColors
@@ -118,13 +120,15 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         }
     }
 
-    // 操作區的顏色跟著狀態走：O1／O2 灰、O17 綠、O17a 藍、O17b 紅
-    val surfaceColor = when {
-        eStopped -> TeleopColors.stateRed
-        link.status != LinkStatus.Connected -> TeleopColors.stateGrey
-        link.holding -> TeleopColors.stateBlue
-        else -> TeleopColors.stateGreen
-    }
+    // 操作區的顏色和狀態文字從同一個地方來
+    val screen = screenStateOf(
+        eStopped = eStopped,
+        status = link.status,
+        address = link.address,
+        holding = link.holding,
+        holdKey = link.holdKey,
+        resetting = link.resetting
+    )
 
     // 整個畫面從最上面畫到最下面，包含系統狀態列和導覽列的後面
     BoxWithConstraints(modifier.fillMaxSize().background(TeleopColors.band)) {
@@ -135,7 +139,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 Column(Modifier.fillMaxSize()) {
-                    // ① 頂部列：狀態列 + 64。Connection 面板暫時打不開，3-3 改成點操作區的狀態文字
+                    // ① 頂部列：狀態列 + 64
                     TopBand(
                         scale = scale,
                         linkStatus = link.status,
@@ -153,11 +157,11 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                         Modifier
                             .weight(1f)
                             .fillMaxWidth()
-                            .background(surfaceColor)
+                            .background(screen.color)
                     ) {
-                        // 內容（分頁和底部三顆按鈕已拿掉）
-                        Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
-                            if (eStopped) {
+                        when {
+                            // 急停：先維持舊的急停頁，之後跟 O17b 一起改
+                            eStopped -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
                                 EStopScreen(
                                     onRelease = { link.estopReset(onReleased = { eStopped = false }) },
                                     note = when {
@@ -168,18 +172,32 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
-                            } else {
-                                when (mode) {
-                                    ControlMode.Buttons -> ButtonPad(
-                                        holdKey = link.holdKey,
-                                        onJogPress = { axis, dir -> link.jogStart(axis, dir) },
-                                        onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
-                                        onGripperPress = { link.gripperStart(it) },
-                                        onGripperRelease = { link.gripperRelease(it) },
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    ControlMode.Camera -> CameraArea(Modifier.fillMaxSize())
-                                }
+                            }
+                            // 按鈕模式：上面狀態列（O17 State strip），下面接按鍵區
+                            mode == ControlMode.Buttons -> Column(Modifier.fillMaxSize()) {
+                                StateStrip(
+                                    word = screen.word,
+                                    details = screen.details,
+                                    tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
+                                               else "Open connection panel",
+                                    onTap = { if (!eStopped) showConnection = true },
+                                    scale = scale
+                                )
+                                // 按鍵區照 O17 重排是之後的步驟，先維持原本的 16 邊界
+                                ButtonPad(
+                                    holdKey = link.holdKey,
+                                    onJogPress = { axis, dir -> link.jogStart(axis, dir) },
+                                    onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
+                                    onGripperPress = { link.gripperStart(it) },
+                                    onGripperRelease = { link.gripperRelease(it) },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(TeleopMetrics.margin)
+                                )
+                            }
+                            // Camera 模式現在進不去，維持原樣（之後改成 O13／O3b）
+                            else -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
+                                CameraArea(Modifier.fillMaxSize())
                             }
                         }
                     }
@@ -232,6 +250,109 @@ fun ControlScreen(modifier: Modifier = Modifier) {
 @Composable
 private fun ControlScreenPreview() {
     ControlScreen()
+}
+
+// 操作區的狀態：顏色、大字、說明。順序照 iOS OperatingRules.state，文字照 Figma（沒畫的照 iOS）
+data class ScreenState(val color: Color, val word: String, val details: List<String> = emptyList())
+
+fun screenStateOf(
+    eStopped: Boolean,
+    status: LinkStatus,
+    address: String,
+    holding: Boolean,
+    holdKey: String?,
+    resetting: Boolean
+): ScreenState = when {
+    // 急停的文字之後跟 O17b 一起做；這步只用到顏色
+    eStopped -> ScreenState(TeleopColors.stateRed, "STOPPED")
+    status == LinkStatus.Disconnected ->
+        ScreenState(TeleopColors.stateGrey, "Not connected", listOf("Tap here to choose a server"))
+    status == LinkStatus.Connecting ->
+        ScreenState(TeleopColors.stateGrey, "Connecting", if (address.isEmpty()) emptyList() else listOf(address))
+    holding -> ScreenState(
+        TeleopColors.stateBlue,
+        when (holdKey) {
+            gripperKeyOf("open") -> "Opening"
+            gripperKeyOf("close") -> "Closing"
+            else -> "Moving"
+        }
+    )
+    resetting -> ScreenState(TeleopColors.stateAmber, "Wait", listOf("Resetting"))
+    else -> ScreenState(TeleopColors.stateGreen, "Ready")
+}
+
+// 按鈕模式的狀態列（Figma O17 State strip）：大字 + 說明，整塊可以點開 Connection 面板
+@Composable
+fun StateStrip(
+    word: String,
+    details: List<String>,
+    tapLabel: String,
+    onTap: () -> Unit,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height(TeleopMetrics.stripHeight.scaled(scale))
+            .padding(
+                horizontal = TeleopMetrics.margin,
+                vertical = TeleopMetrics.surfaceSpacing.scaled(scale)
+            )
+    ) {
+        // 點擊區：滿寬、比文字上下各多 8、最少 60 高（iOS）。往上移 8，文字才會留在 Figma 的位置
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .offset(y = -TeleopMetrics.connectTapExtra)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,        // iOS 是透明按鈕，按了沒有變化
+                    role = Role.Button,
+                    onClick = onTap
+                )
+                .clearAndSetSemantics { contentDescription = tapLabel }
+                .heightIn(min = TeleopMetrics.connectTapMin)
+                .padding(vertical = TeleopMetrics.connectTapExtra),
+            contentAlignment = Alignment.Center
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(TeleopMetrics.wordsSpacing)
+            ) {
+                Text(
+                    word,
+                    style = TeleopType.plain,
+                    color = Color.White,
+                    fontSize = TeleopType.stateWordButtons.scaledSp(scale, min = TeleopType.stateWordButtonsMin),
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                )
+                details.forEach { line ->
+                    Text(
+                        line,
+                        style = TeleopType.plain,
+                        color = Color.White,
+                        fontSize = TeleopType.stateDetailButtons.scaledSp(scale, min = TeleopType.stateDetailButtonsMin),
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF64748B, widthDp = 412, heightDp = 101)
+@Composable
+private fun StateStripPreview() {
+    StateStrip(
+        word = "Not connected",
+        details = listOf("Tap here to choose a server"),
+        tapLabel = "Tap here to choose a server",
+        onTap = {},
+        scale = 915f / 874f
+    )
 }
 
 // ① 頂部列（Figma O1／O17）：齒輪｜REC 行 + Hold to reset、連線圓點、模式標籤。
