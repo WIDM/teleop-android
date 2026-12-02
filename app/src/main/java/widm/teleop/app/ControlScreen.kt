@@ -15,11 +15,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.VolumeUp
-import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material3.Icon
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -28,7 +27,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.PanTool
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.rounded.ArrowDownward
@@ -85,21 +83,14 @@ private val StandbyBlue = Color(0xFF2563EB)
 private val ConnectedGreen = Color(0xFF16A34A)
 private val TextDark = Color(0xFF111827)
 private val BorderGray = Color(0xFFE5E7EB)
-private val CameraBg = Color(0xFF1E293B)
-private val BaseStripBg = Color(0xFF0F172A)
 private val PlateBg = Color(0xFFE2E8F0)
 private val TextMuted = Color(0xFF64748B)
-private val TextOnDark = Color(0xFFCBD5E1)
 private val StopRed = Color(0xFFDC2626)
 private val StopYellow = Color(0xFFFACC15)
-private val PageBg = Color(0xFFF5F7FA)
 private val PanelBg = Color(0xFFF8FAFC)
 private val CloseGray = Color(0xFFE2E8F0)
 private val EStopRed = Color(0xFFDC2626)
-private val EStopPink = Color(0xFFFEF2F2)
-private val EStopPinkBorder = Color(0xFFFCA5A5)
 private val HoldOrange = Color(0xFFF59E0B)
-private val PadText = Color(0xFF0F172A)
 
 // 中間區域的操作模式
 enum class ControlMode(val label: String) {
@@ -111,6 +102,8 @@ enum class ControlMode(val label: String) {
 @Composable
 fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
+    // 開發用設定頁（只有 Mode；只在 debug build 打得開）
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var eStopped by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ControlMode.Buttons) }
     // 速度軌道選的是哪一邊。只改畫面：TeleopLink 送的 step 固定（方向鍵 fine、夾爪 coarse），之後另開票接上
@@ -130,6 +123,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(link.serverEstopCount) {
         if (link.serverEstopCount > 0) {
             showConnection = false
+            showSettings = false
             // 已經是急停（例如自己按了 STOP、server 回報 estop）就不改原因
             if (!eStopped) stopCause = StopCause.Server
             eStopped = true
@@ -144,7 +138,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         holding = link.holding,
         holdKey = link.holdKey,
         resetting = link.resetting,
-        stopCause = stopCause
+        stopCause = stopCause,
+        mode = mode
     )
 
     // 整個畫面從最上面畫到最下面，包含系統狀態列和導覽列的後面
@@ -172,6 +167,13 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                 link.resetScene()
                             }
                         },
+                        // 齒輪：debug build 點了打開開發用設定頁；按住按鍵時不開（iOS 一樣）；release build 不做事
+                        onGear = if (BuildConfig.DEBUG) ({
+                            if (!link.holding) {
+                                showConnection = false
+                                showSettings = true
+                            }
+                        }) else null,
                         modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.statusBars)
@@ -221,18 +223,16 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     onSpeed = { speed = it }
                                 )
                             }
-                            // Camera 模式現在進不去；急停時先維持舊的急停頁（之後做 O13）
-                            eStopped -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
-                                EStopScreen(
-                                    onRelease = { link.estopReset(onReleased = { eStopped = false; stopCause = null }) },
-                                    note = null,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            // Camera 模式現在進不去，維持原樣（之後改成 O13／O3b）
-                            else -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
-                                CameraArea(Modifier.fillMaxSize())
-                            }
+                            // Camera 模式（O1／O2／O3b／O13 的手機模式版面）：只有狀態文字，示意圖的位置先空著。
+                            // 沒有按鍵，急停也沒有 Release（照 O13，Thomas E5）
+                            else -> PhoneSurface(
+                                word = screen.word,
+                                details = screen.details,
+                                tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
+                                           else "Open connection panel",
+                                onTap = if (eStopped) null else ({ showConnection = true }),
+                                scale = scale
+                            )
                         }
                     }
                 }
@@ -262,6 +262,16 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             .padding(horizontal = TeleopMetrics.margin)
                     )
                 }
+
+                if (showSettings) {
+                    // 開發用設定頁：蓋住頂部列和操作區；間隙和 STOP 在外面，照常可以按
+                    SettingsPanel(
+                        mode = mode,
+                        onSelect = { mode = it },
+                        onDone = { showSettings = false },
+                        modifier = Modifier.matchParentSize()
+                    )
+                }
             }
 
             // ③ 間隙
@@ -270,6 +280,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             // ④ STOP 區
             StopBand(scale = scale, onClick = {
                 showConnection = false   // 急停優先：順手關掉面板
+                showSettings = false
                 link.estop()
                 if (!eStopped) stopCause = StopCause.Button   // 已經急停時不改原因（iOS 一樣）
                 eStopped = true
@@ -300,16 +311,18 @@ fun screenStateOf(
     holding: Boolean,
     holdKey: String?,
     resetting: Boolean,
-    stopCause: StopCause? = null
+    stopCause: StopCause? = null,
+    mode: ControlMode = ControlMode.Buttons
 ): ScreenState = when {
-    // O17b。原因沒記到時照 iOS 當成按了 STOP；錄影提醒那行永遠顯示（照 Figma，D1）
+    // 原因沒記到時照 iOS 當成按了 STOP。
+    // Buttons 模式照 O17b：有 Release，所以加錄影提醒（D1）；Camera 模式照 O13：只能重置，沒有那行（E5）
     eStopped -> ScreenState(
         TeleopColors.stateRed,
         "STOPPED",
-        listOf(
+        listOfNotNull(
             if (stopCause == StopCause.Server) "The server stopped the arm" else "You pressed stop",
             "Hold the top edge to reset",
-            "Recording, if any, stays off until a reset."
+            if (mode == ControlMode.Buttons) "Recording, if any, stays off until a reset." else null
         )
     )
     status == LinkStatus.Disconnected ->
@@ -357,31 +370,11 @@ fun StateStrip(
             ),
         verticalArrangement = Arrangement.spacedBy(TeleopMetrics.stripSpacing.scaled(scale))
     ) {
-        if (onTap != null) {
-            // 點擊區：滿寬、比文字上下各多 8、最少 60 高（iOS）。往上移 8，文字才會留在 Figma 的位置
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .offset(y = -TeleopMetrics.connectTapExtra)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,        // iOS 是透明按鈕，按了沒有變化
-                        role = Role.Button,
-                        onClick = onTap
-                    )
-                    .clearAndSetSemantics { contentDescription = tapLabel }
-                    .heightIn(min = TeleopMetrics.connectTapMin)
-                    .padding(vertical = TeleopMetrics.connectTapExtra),
-                contentAlignment = Alignment.Center
-            ) {
-                StateWords(word, details, scale)
-            }
-        } else {
-            // 不能點（急停）：文字直接貼在上內距下面
-            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
-                StateWords(word, details, scale)
-            }
-        }
+        StateWordsArea(
+            word, details, tapLabel, onTap,
+            wordSize = TeleopType.stateWordButtons.scaledSp(scale, min = TeleopType.stateWordButtonsMin),
+            detailSize = TeleopType.stateDetailButtons.scaledSp(scale, min = TeleopType.stateDetailButtonsMin)
+        )
         if (release != null) {
             Spacer(Modifier.weight(1f))
             release()
@@ -389,9 +382,76 @@ fun StateStrip(
     }
 }
 
+// Camera 模式（手機模式）的操作區，照 iOS PhoneSurface：上下內距 10 × s、左右 16、間距 8 × s。
+// 狀態文字用大的字級（44／20）；下面本來是示意圖和讀數，之後另開票，現在空著（跟 iOS 沒有手臂資料時一樣）。
+// 不顯示 Thumb + turn… 那行：Android 沒有手機移動控制
+@Composable
+fun PhoneSurface(
+    word: String,
+    details: List<String>,
+    tapLabel: String,
+    onTap: (() -> Unit)?,
+    scale: Float,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier
+            .fillMaxSize()
+            .padding(
+                horizontal = TeleopMetrics.margin,
+                vertical = TeleopMetrics.surfacePadding.scaled(scale)
+            ),
+        verticalArrangement = Arrangement.spacedBy(TeleopMetrics.surfaceSpacing.scaled(scale))
+    ) {
+        StateWordsArea(
+            word, details, tapLabel, onTap,
+            wordSize = TeleopType.stateWord.scaledSp(scale, min = TeleopType.stateWordMin),
+            detailSize = TeleopType.stateDetail.scaledSp(scale, min = TeleopType.stateDetailMin)
+        )
+        Spacer(Modifier.weight(1f))   // 示意圖的位置
+    }
+}
+
+// 狀態文字那一塊。onTap 不是 null：可以點開 Connection 面板（滿寬、比文字上下各多 8、最少 60 高，iOS）
+@Composable
+private fun StateWordsArea(
+    word: String,
+    details: List<String>,
+    tapLabel: String,
+    onTap: (() -> Unit)?,
+    wordSize: TextUnit,
+    detailSize: TextUnit
+) {
+    if (onTap != null) {
+        // 往上移 8，文字才會留在 Figma 的位置
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .offset(y = -TeleopMetrics.connectTapExtra)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,        // iOS 是透明按鈕，按了沒有變化
+                    role = Role.Button,
+                    onClick = onTap
+                )
+                .clearAndSetSemantics { contentDescription = tapLabel }
+                .heightIn(min = TeleopMetrics.connectTapMin)
+                .padding(vertical = TeleopMetrics.connectTapExtra),
+            contentAlignment = Alignment.Center
+        ) {
+            StateWords(word, details, wordSize, detailSize)
+        }
+    } else {
+        // 不能點（急停）：文字直接貼在上內距下面
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            StateWords(word, details, wordSize, detailSize)
+        }
+    }
+}
+
 // 狀態大字 + 說明各行：白色、置中、間距 4
 @Composable
-private fun StateWords(word: String, details: List<String>, scale: Float) {
+private fun StateWords(word: String, details: List<String>, wordSize: TextUnit, detailSize: TextUnit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(TeleopMetrics.wordsSpacing)
@@ -400,7 +460,7 @@ private fun StateWords(word: String, details: List<String>, scale: Float) {
             word,
             style = TeleopType.plain,
             color = Color.White,
-            fontSize = TeleopType.stateWordButtons.scaledSp(scale, min = TeleopType.stateWordButtonsMin),
+            fontSize = wordSize,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
@@ -409,7 +469,7 @@ private fun StateWords(word: String, details: List<String>, scale: Float) {
                 line,
                 style = TeleopType.plain,
                 color = Color.White,
-                fontSize = TeleopType.stateDetailButtons.scaledSp(scale, min = TeleopType.stateDetailButtonsMin),
+                fontSize = detailSize,
                 fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
             )
@@ -417,7 +477,7 @@ private fun StateWords(word: String, details: List<String>, scale: Float) {
     }
 }
 
-// Release, keep scene（O17b）：按住 1 秒送 estop_reset。手勢跟舊的 HoldToReleaseButton 一樣，只換外觀：
+// Release, keep scene（O17b）：按住 1 秒送 estop_reset。手勢跟 A-24 的 hold-to-release 一樣，只換外觀：
 // 白底、1 的框（#475569 25%）、按住時從左往右填一層橘色 35%（iOS HoldButton）
 @Composable
 fun ReleaseButton(scale: Float, onRelease: () -> Unit, modifier: Modifier = Modifier) {
@@ -513,7 +573,8 @@ fun TopBand(
     mode: ControlMode,
     canReset: Boolean,
     onReset: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onGear: (() -> Unit)? = null
 ) {
     val progress = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -522,9 +583,10 @@ fun TopBand(
 
     Box(modifier) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            // 齒輪：之後開設定頁，現在按了不做事，也不在長按範圍裡
+            // 齒輪：onGear 不是 null（debug build）就能點；null 就不做事。不在長按重置的範圍裡
+            val gearTap = if (onGear != null) Modifier.clickable(role = Role.Button, onClick = onGear) else Modifier
             Box(
-                Modifier.size(TeleopMetrics.gear.scaled(scale)),
+                Modifier.size(TeleopMetrics.gear.scaled(scale)).then(gearTap),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -786,21 +848,6 @@ private fun ModeTabs(
     }
 }
 
-// ② 視角區：深藍底，上面貼 4 樣東西
-@Composable
-fun CameraArea(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(CameraBg, RoundedCornerShape(12.dp))
-    ) {
-        GripperPlate(Modifier.align(Alignment.TopCenter).padding(top = 12.dp))
-        AimMark(Modifier.align(Alignment.Center))
-        BaseStrip(Modifier.align(Alignment.TopEnd).padding(top = 72.dp, end = 10.dp))
-        HintCard(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp))
-    }
-}
-
 // 按住才動的按鍵（Figma O17／O17a）：按下送 start，放開送 stop。手勢的部分跟 A-24 一字不差
 @Composable
 private fun JogButton(
@@ -854,77 +901,6 @@ private fun JogButton(
             )
         )
     }
-}
-// 上方：夾爪狀態牌
-@Composable
-private fun GripperPlate(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .background(PlateBg, RoundedCornerShape(8.dp))
-            .padding(horizontal = 32.dp, vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text("Gripper: open", color = TextDark, fontSize = 18.sp, fontWeight = FontWeight.Medium)
-        Text("Close: 1 pulse. Open: 2 pulses.", color = TextMuted, fontSize = 12.sp)
-    }
-}
-
-// 正中間：十字 + Gripper aim
-@Composable
-private fun AimMark(modifier: Modifier = Modifier) {
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("+", color = Color.White, fontSize = 40.sp, fontWeight = FontWeight.Light)
-        Text("Gripper aim", color = TextOnDark, fontSize = 13.sp)
-    }
-}
-
-// 右側：Base 直條（只有左邊兩個角是圓的）
-@Composable
-private fun BaseStrip(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(topStart = 16.dp, bottomStart = 16.dp)
-    Column(
-        modifier = modifier
-            .width(72.dp)
-            .fillMaxHeight(0.75f)
-            .background(BaseStripBg, shape)
-            .border(1.dp, Color(0x80FFFFFF), shape),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Icon(Icons.Filled.OpenWith, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
-        Spacer(Modifier.height(8.dp))
-        Text("Base", color = Color.White, fontSize = 16.sp)
-    }
-}
-
-// 下方：音量鍵提示卡（只是文字，不接音量鍵）
-@Composable
-private fun HintCard(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .background(Color(0x33FFFFFF), RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            Icons.AutoMirrored.Outlined.VolumeUp,
-            contentDescription = null,
-            tint = Color.White,
-            modifier = Modifier.size(16.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Column {
-            Text("Hold vol+: move arm", color = Color.White, fontSize = 13.sp)
-            Text("Press vol−: gripper", color = Color.White, fontSize = 13.sp)
-            Text("Hold right edge: move base", color = Color.White, fontSize = 13.sp)
-        }
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7FA, widthDp = 380)
-@Composable
-private fun CameraAreaPreview() {
-    CameraArea(Modifier.padding(16.dp).height(600.dp))
 }
 
 // 按鈕模式的按鍵區（Figma O17）：位置由 buttonPadLayout() 算（照 iOS ButtonPadLayout），整組垂直置中
@@ -1276,102 +1252,4 @@ private fun StatusRow(label: String, value: String, ok: Boolean = true) {
 @Composable
 private fun ConnectionPanelPreview() {
     ConnectionPanel(onClose = {}, modifier = Modifier.padding(16.dp))
-}
-
-// ④ 急停頁：取代 CameraArea + BottomButtons
-@Composable
-fun EStopScreen(onRelease: () -> Unit, note: String?, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize()) {
-        EStopCard()
-        Spacer(Modifier.weight(1f))
-        HoldToReleaseButton(onRelease = onRelease)
-        if (note != null) {
-            Spacer(Modifier.height(8.dp))
-            Text(note, color = EStopRed, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-        }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Release early to cancel. A short buzz confirms release.",
-            color = TextMuted, fontSize = 12.sp
-        )
-    }
-}
-
-@Composable
-private fun EStopCard() {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(EStopPink, RoundedCornerShape(12.dp))
-            .border(1.dp, EStopPinkBorder, RoundedCornerShape(12.dp))
-            .padding(vertical = 20.dp, horizontal = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Outlined.PanTool,
-            contentDescription = null,
-            tint = EStopRed,
-            modifier = Modifier.size(32.dp)
-        )
-        Text("E-stopped", color = EStopRed, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-        Text("Arm stopped. All inputs are locked.", color = TextDark, fontSize = 15.sp)
-        Text("Volume keys and on-screen controls are ignored.", color = TextMuted, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun HoldToReleaseButton(onRelease: () -> Unit, modifier: Modifier = Modifier) {
-    val progress = remember { Animatable(0f) }      // 0f ~ 1f，會動的數字
-    val scope = rememberCoroutineScope()
-    val haptic = LocalHapticFeedback.current
-
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(56.dp)
-            .background(Color.White, RoundedCornerShape(10.dp))
-            .border(1.dp, CloseGray, RoundedCornerShape(10.dp))
-            .pointerInput(Unit) {
-                detectTapGestures(
-                    onPress = {
-                        // ① 手指按下：開始跑 1 秒的進度
-                        val job = scope.launch {
-                            progress.animateTo(
-                                targetValue = 1f,
-                                animationSpec = tween(durationMillis = 1000, easing = LinearEasing)
-                            )
-                            // ③ 跑滿了才會執行到這裡
-                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-                            onRelease()
-                        }
-                        // ② 在這裡等，直到手指放開
-                        tryAwaitRelease()
-                        // ④ 手指放開了：如果還沒跑完就取消，進度歸零
-                        job.cancel()
-                        progress.snapTo(0f)
-                    }
-                )
-            },
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        CircularProgressIndicator(
-            progress = { progress.value },
-            modifier = Modifier.size(20.dp),
-            strokeWidth = 2.5.dp,
-            color = HoldOrange,
-            trackColor = CloseGray
-        )
-        Spacer(Modifier.width(10.dp))
-        Icon(Icons.Outlined.Lock, contentDescription = null, tint = TextDark, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("Hold 1s to release", color = TextDark, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Preview(showBackground = true, backgroundColor = 0xFFF5F7FA, heightDp = 600)
-@Composable
-private fun EStopScreenPreview() {
-    EStopScreen(onRelease = {}, note = null, modifier = Modifier.padding(16.dp))
 }

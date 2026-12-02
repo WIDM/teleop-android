@@ -37,4 +37,11 @@ object TeleopColors {
     val surfaceHint = Color.White.copy(alpha = 0.7f)   // Thumb + turn… 提示
     val releaseBorder = textSecondary.copy(alpha = 0.25f)  // Release, keep scene 的框（O17b）
     val releaseProgress = statusAmber.copy(alpha = 0.35f)  // Release 按住時從左往右填的那層（iOS）
+
+    // 開發用設定頁（Figma S6）
+    val settingsBg = Color(0xFFF8FAFC)         // 整頁、Header
+    val settingsForm = Color(0xFFF2F2F7)       // 表單區
+    val settingsSeparator = Color(0xFFE8E8E8)  // 列之間的線
+    val settingsCheck = Color(0xFF0088FF)      // 選中的打勾
+    val settingsDisabled = band.copy(alpha = 0.4f)  // 不能選的列（S6c 的 Start practice）
 }

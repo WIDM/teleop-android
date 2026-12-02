@@ -72,6 +72,17 @@ object TeleopMetrics {
     // Release, keep scene 按鈕
     val releaseMin = 60f           // 縮放後最少 60 高（iOS max(60, 60 × scale)）
     val releaseBorder = 1.dp
+
+    // 開發用設定頁（Figma S6）：都不縮放
+    val settingsHeader = 48.dp      // Settings／Done 那一列
+    val settingsDoneWidth = 56.dp   // Done 的點擊框
+    val settingsRow = 51.dp         // 每一列
+    val settingsRowPadding = 20.dp  // 列的左右內距；分隔線左右縮排；區段標題縮排
+    val settingsCardCorner = 26.dp
+    val settingsFormTop = 9.67.dp   // 表單最上面的內距
+    val settingsHeaderGap = 10.dp   // 區段標題 → 卡片
+    val settingsCheck = 20.dp       // 選中的打勾
+    val settingsSeparator = 1.dp
 }
 
 /** 字級的基準值。 */
@@ -94,12 +105,19 @@ object TeleopType {
     val holdToResetMin = 11f
     val stateWordButtonsMin = 24f
     val stateDetailButtonsMin = 13f
+    val stateWordMin = 30f          // 手機模式（Camera／A）的大字：44 × scale，最小 30
+    val stateDetailMin = 15f        // 手機模式的說明：20 × scale，最小 15
 
     // ── 不縮放的 ──
     val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕
     val speedLabel = 15.sp
     val autoSizeMin = 0.6f       // 按鍵字放不下時最多縮到 60%（iOS minimumScaleFactor）
     val releaseAutoSizeMin = 0.8f // Release 按鈕的字最多縮到 80%（iOS HoldButton）
+
+    // 開發用設定頁（Figma S6）
+    val settingsTitle = 20.sp       // Settings（Bold）
+    val settingsDone = 16.sp        // Done（Regular）
+    val settingsRow = 17.sp         // 列的字（Regular）、區段標題 Control（Medium）
 
     // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
     val plain = TextStyle(letterSpacing = 0.sp)

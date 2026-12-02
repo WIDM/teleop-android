@@ -33,6 +33,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true   // BuildConfig.DEBUG：開發用的設定頁只在 debug build 打得開
     }
 }
 

@@ -106,4 +106,24 @@ class ButtonPadLayoutTest {
         assertEquals("You pressed stop", words(StopCause.Button).details[0])
         assertEquals("You pressed stop", words(null).details[0])   // iOS: no cause recorded -> the button
     }
+
+    /** Camera 模式的急停照 O13：只有原因和重置提示，沒有錄影提醒（E5）。Buttons 模式照舊（O17b）。 */
+    @Test
+    fun stoppedWordsByMode() {
+        fun words(mode: ControlMode, cause: StopCause?) = screenStateOf(
+            eStopped = true, status = LinkStatus.Connected, address = "", holding = false,
+            holdKey = null, resetting = false, stopCause = cause, mode = mode
+        ).details
+        assertEquals(listOf("You pressed stop", "Hold the top edge to reset"), words(ControlMode.Camera, StopCause.Button))
+        assertEquals(listOf("The server stopped the arm", "Hold the top edge to reset"), words(ControlMode.Camera, StopCause.Server))
+        assertEquals(3, words(ControlMode.Buttons, StopCause.Button).size)
+        // 沒急停時兩個模式的文字一樣（O1／O2／O3b 和 O17 共用）
+        fun ready(mode: ControlMode) = screenStateOf(
+            eStopped = false, status = LinkStatus.Disconnected, address = "", holding = false,
+            holdKey = null, resetting = false, mode = mode
+        )
+        assertEquals(ready(ControlMode.Buttons), ready(ControlMode.Camera))
+        assertEquals("Not connected", ready(ControlMode.Camera).word)
+        assertEquals(listOf("Tap here to choose a server"), ready(ControlMode.Camera).details)
+    }
 }
