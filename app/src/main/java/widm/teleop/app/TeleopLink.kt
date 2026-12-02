@@ -112,6 +112,14 @@ class TeleopLink {
      */
     var isPhoneStopped: () -> Boolean = { false }
 
+    /** welcome 後先送了 estop（手機在急停）。 */
+    var onEstopSentAtWelcome: () -> Unit = {}
+
+    /** 收到一個 state 確認了這條連線上最新的 estop（[confirmsEstop]）。 */
+    var onEstopConfirmed: () -> Unit = {}
+
+    private var estopSeq: Long? = null   // 這條連線上最新一個 estop 的 seq
+
     /**
      * 連線真的斷掉了（server 關掉、網路錯誤、逾時）。自己關的（[close]，包括 [connect] 開頭那次）不會呼叫：
      * close() 先把 socket 清掉，之後才到的舊回呼在 lost() 就被擋掉。
@@ -127,6 +135,7 @@ class TeleopLink {
         close()
         this.address = address.trim().removePrefix("ws://")
         seq = 0
+        estopSeq = null
         gotWelcome = false
         status = LinkStatus.Connecting
         connectStartedAt = SystemClock.elapsedRealtime()  
@@ -202,13 +211,23 @@ class TeleopLink {
         if (holdKey == gripperKeyOf(action)) stopHold()
     }
 
-    /** STOP: every press sends `estop`, even when already stopped. The server ends any running hold (jog or gripper) itself. */
-    fun estop() {
+    /**
+     * STOP: every press sends `estop`, even when already stopped. The server ends any running hold (jog or gripper) itself.
+     * 回 true：送到一條已經收到 welcome 的連線。welcome 之前送的不算（server 可能還會拒絕 hello），welcome 後會再送。
+     */
+    fun estop(): Boolean {
         endRelease()
         releaseRefused = null
         endHold()
         endReset()
+        sendEstop()
+        return socket != null && gotWelcome
+    }
+
+    private fun sendEstop() {
+        if (socket == null) return
         send("estop")
+        estopSeq = seq
     }
 
     /** Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok. */
@@ -226,9 +245,9 @@ class TeleopLink {
         onReleased = null
     }
 
-    /** Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`. */
-    fun resetScene(onDone: (() -> Unit)? = null) {
-        if (status != LinkStatus.Connected || holding || resetting) return
+    /** Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`. True if it was sent. */
+    fun resetScene(onDone: (() -> Unit)? = null): Boolean {
+        if (status != LinkStatus.Connected || holding || resetting) return false
         onResetDone = onDone
         resetFailed = false
         mainHandler.removeCallbacks(clearResetFailed)
@@ -236,6 +255,7 @@ class TeleopLink {
         resetRetried = false
         sendReset()
         mainHandler.postDelayed(resetTimeout, RESET_TIMEOUT_MS)
+        return true
     }
 
     private fun sendReset() {
@@ -302,7 +322,14 @@ class TeleopLink {
             "welcome" -> {
                 gotWelcome = true
                 // 急停中連上：welcome 後第一件事送 estop（PROTOCOL）。之後 server 的 state 會回 estop: true
-                firstMessagesAfterWelcome(isPhoneStopped()).forEach { send(it) }
+                firstMessagesAfterWelcome(isPhoneStopped()).forEach { type ->
+                    if (type == "estop") {
+                        sendEstop()
+                        onEstopSentAtWelcome()
+                    } else {
+                        send(type)
+                    }
+                }
             }
             "state" -> {
                 lastStateAt = lastHeardAt
@@ -312,6 +339,7 @@ class TeleopLink {
                     if (holding) endHold()   // the server ends the hold itself (final ack `rejected estop`); stop keepalives now
                 }
                 serverEstop = estop
+                if (confirmsEstop(estop, msg.optLong("seq", -1L), estopSeq)) onEstopConfirmed()
                 if (gotWelcome) status = LinkStatus.Connected
             }
             // the echo carries our own send time

@@ -138,7 +138,8 @@ object TeleopType {
     // 連線頁（Figma S1d）
     val connectTitle = 28.sp        // Connect（Bold）
     val connectButton = 16.sp       // 按鈕（Medium）、位址（等寬）
-    val fieldLabel = 14.sp          // Server address（Regular）
+    val fieldLabel = 14.sp          // Server address（Regular）、S1c 的說明
+    val fieldLabelLine = 17.sp      // S1c 的說明的行高
     val connectNotice = 15.sp       // S1a 的 Connection lost…（Medium）
     val connectNoticeLine = 18.sp
 

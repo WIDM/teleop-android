@@ -52,6 +52,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
@@ -123,17 +124,29 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var speed by rememberSaveable { mutableStateOf(ButtonSpeed.Fine) }
     // 急停的原因（O13 You pressed stop／O17b The server stopped the arm）；沒急停時是 null
     var stopCause by rememberSaveable { mutableStateOf<StopCause?>(null) }
+    // 手機按的 STOP 送到了沒有；還沒送到（owed）時畫面不顯示 STOPPED（G5）
+    var delivery by rememberSaveable(stateSaver = StopDelivery.Saver) { mutableStateOf(StopDelivery()) }
     val link = remember { TeleopLink() }
+    val view = LocalView.current
     val context = LocalContext.current
     val addressStore = remember { ServerAddressStore.forContext(context) }
+
+    // 剛變成「還沒送到」就讓 TalkBack 唸一次（畫面不顯示這句，H1）
+    fun updateDelivery(next: StopDelivery) {
+        if (next.owed && !delivery.owed) view.announceForAccessibility("No link. Not stopped.")
+        delivery = next
+    }
 
     // 手機在急停時，連上任何 server（換 server、回前景重連）都先送 estop（PROTOCOL，Thomas F4）
     // 直接讀 eStopped：經過 rememberUpdatedState 要等重組，剛按 STOP 的那一刻會讀到舊值
     SideEffect {
         link.isPhoneStopped = { eStopped }
+        link.onEstopSentAtWelcome = { updateDelivery(delivery.estopSentAtWelcome()) }
+        link.onEstopConfirmed = { updateDelivery(delivery.estopConfirmed()) }
         link.onLost = { wasConnected, serverStopped ->
             attempt = attempt.lost(wasConnected)
             loss = loss.lost(wasConnected)
+            updateDelivery(delivery.linkGone())
             // 連著斷掉、沒急停、不是從連線頁回來的：關掉面板和設定頁，跳到連線頁 S1a（F2、G4、H2）
             if (loss.jumpsToConnect(wasConnected, phoneStopped = eStopped, serverStopped = serverStopped) && !showConnect) {
                 showConnection = false
@@ -152,6 +165,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             // 自己關的：不算中斷，也不再等連線頁那次嘗試，所以回來不會有 S1a 或 S1
             loss = loss.leftForeground()
             attempt = attempt.stopWaiting()
+            delivery = delivery.linkGone()   // 離開畫面時不用唸；回來的 welcome 會先補送 estop
             link.close()
         }
     }
@@ -199,12 +213,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     fun leaveStop() {
         eStopped = false
         stopCause = null
+        delivery = delivery.released()
         loss = loss.returnedAnotherWay()
     }
 
     // 設定頁的 Connect：留在設定頁，連不上也不顯示錯誤（S1 只看連線頁按的 Connect）
     fun connectFromSettings() {
         if (link.connect(addressText)) {
+            updateDelivery(delivery.linkGone())   // 舊的連線關掉了
             addressStore.save(addressText)
             userDisconnected = false
             attempt = ConnectAttempt()   // 位址讀得懂的 Connect 會清掉連線頁留著的錯誤（iOS 一樣）
@@ -217,6 +233,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         attempt = ConnectAttempt()
         loss = loss.disconnected()
         link.close()
+        updateDelivery(delivery.linkGone())
         showSettings = false
         showConnect = true
     }
@@ -226,7 +243,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         showConnection = false
         showSettings = false
         showConnect = false
-        link.estop()
+        val reached = link.estop()
+        updateDelivery(delivery.stopPressed(alreadyStopped = eStopped, reached = reached))
         if (!eStopped) stopCause = StopCause.Button   // 已經急停時不改原因（iOS 一樣）
         eStopped = true
     }
@@ -245,8 +263,10 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     }
 
     // 操作區的顏色和狀態文字從同一個地方來
+    // STOP 還沒送到時顯示連線狀態，不顯示 STOPPED；按鍵還是用 eStopped 擋
+    val stoppedShown = showsStopped(eStopped, delivery)
     val screen = screenStateOf(
-        eStopped = eStopped,
+        eStopped = stoppedShown,
         status = link.status,
         address = link.address,
         holding = link.holding,
@@ -258,7 +278,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     )
 
     // 點狀態文字去哪裡（null = 不能點）。tapLabel 是 null 時 TalkBack 照唸畫面上的字（STOPPED、Link lost 不能被蓋掉）
-    val stateTap = stateTapOf(eStopped, link.status, loss.connectionLost)
+    val stateTap = stateTapOf(stoppedShown, link.status, loss.connectionLost)
     val onStateTap: (() -> Unit)? = when (stateTap) {
         StateTap.None -> null
         StateTap.ConnectPage -> ({ openConnect() })
@@ -282,11 +302,13 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                 address = addressText,
                 error = attempt.error,
                 connectionLost = loss.connectionLost,
+                blockedNote = practiceBlockedNote(eStopped, delivery),
                 onAddressChange = { addressText = it },   // 改字不清錯誤（iOS 一樣）
                 onConnect = {
                     val accepted = link.connect(addressText)
                     attempt = attempt.pressedConnect(accepted)
                     if (accepted) {
+                        updateDelivery(delivery.linkGone())   // 舊的連線關掉了
                         addressStore.save(addressText)
                         userDisconnected = false
                     }
@@ -310,7 +332,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             onReset = {
                                 if (eStopped) {
                                     // 送出時就是急停：重置的 ok 回來才解除（PROTOCOL）。之後按 STOP 會丟掉這個 onDone
-                                    link.resetScene(onDone = { leaveStop() })
+                                    val sent = link.resetScene(onDone = { leaveStop() })
+                                    if (sent) updateDelivery(delivery.resetSent())
                                 } else {
                                     // 急停前送出的重置：回來時不能解除急停，所以不傳 onDone
                                     link.resetScene()
@@ -340,7 +363,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                         tapLabel = stateTapLabel,
                                         onTap = onStateTap,
                                         scale = scale,
-                                        release = if (!eStopped) null else ({
+                                        release = if (!stoppedShown) null else ({
                                             ReleaseButton(
                                                 scale = scale,
                                                 onRelease = {
@@ -409,7 +432,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                         SettingsPanel(
                             mode = mode,
                             onSelect = { mode = it },
-                            stopped = eStopped,
+                            stopped = stoppedShown,
                             address = addressText,
                             onAddressChange = { addressText = it },
                             onConnect = { connectFromSettings() },

@@ -50,7 +50,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
 import widm.teleop.app.ui.theme.TeleopType
 
 /**
- * 連線頁（Figma S1d；連不上時 S1；連線中斷時 S1a）：輸入 server 位址、Connect、Back；Practice without a robot 先不能按；最下面一樣有 STOP。
+ * 連線頁（Figma S1d；連不上時 S1；連線中斷時 S1a；STOP 還沒送到時 S1c）：輸入 server 位址、Connect、Back；Practice without a robot 先不能按；最下面一樣有 STOP。
  * 全螢幕，不是蓋在操作畫面上的面板。數值都不縮放（S1 的 STOP 是 72 高、字 26）。
  *
  * 只負責畫和回報按了什麼；連線、存位址、什麼時候回操作畫面都由 ControlScreen 決定。
@@ -60,6 +60,7 @@ fun ConnectScreen(
     address: String,
     error: Boolean,
     connectionLost: Boolean,
+    blockedNote: String?,
     onAddressChange: (String) -> Unit,
     onConnect: () -> Unit,
     onBack: () -> Unit,
@@ -156,6 +157,16 @@ fun ConnectScreen(
                 "Practice without a robot", onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
                 fill = Color.White, textColor = TeleopColors.practice, border = TeleopColors.practiceBorder
             )
+            // S1c：急停時說明為什麼不能按
+            if (blockedNote != null) {
+                Text(
+                    blockedNote,
+                    style = TeleopType.plain,
+                    color = TeleopColors.textSecondary,
+                    fontSize = TeleopType.fieldLabel,
+                    lineHeight = TeleopType.fieldLabelLine
+                )
+            }
         }
 
         // STOP：72 高、字 26（scale = 1 就是不縮放）；上面沒有間隙
@@ -255,7 +266,7 @@ internal fun PageButton(
 @Preview(widthDp = 412, heightDp = 879)
 @Composable
 private fun ConnectScreenPreview() {
-    ConnectScreen(address = "", error = false, connectionLost = false, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+    ConnectScreen(address = "", error = false, connectionLost = false, blockedNote = null, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
 }
 
 @Preview(widthDp = 412, heightDp = 879)
@@ -263,6 +274,7 @@ private fun ConnectScreenPreview() {
 private fun ConnectFailedPreview() {
     ConnectScreen(
         address = "192.168.0.10:8765", error = true, connectionLost = false,
+        blockedNote = practiceBlockedNote(eStopped = true, StopDelivery(PressedStop.Owed)),
         onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
     )
 }
@@ -271,7 +283,7 @@ private fun ConnectFailedPreview() {
 @Composable
 private fun ConnectLostPreview() {
     ConnectScreen(
-        address = "192.168.0.10:8765", error = false, connectionLost = true,
+        address = "192.168.0.10:8765", error = false, connectionLost = true, blockedNote = null,
         onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
     )
 }
