@@ -64,6 +64,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -113,6 +115,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var mode by rememberSaveable { mutableStateOf(ControlMode.Buttons) }
     // 速度軌道選的是哪一邊。只改畫面：TeleopLink 送的 step 固定（方向鍵 fine、夾爪 coarse），之後另開票接上
     var speed by rememberSaveable { mutableStateOf(ButtonSpeed.Fine) }
+    // 急停的原因（O13 You pressed stop／O17b The server stopped the arm）；沒急停時是 null
+    var stopCause by rememberSaveable { mutableStateOf<StopCause?>(null) }
     val link = remember { TeleopLink() }
 
     // Connect while the app is on screen; going to the background closes the link (and stops any hold).
@@ -126,6 +130,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     LaunchedEffect(link.serverEstopCount) {
         if (link.serverEstopCount > 0) {
             showConnection = false
+            // 已經是急停（例如自己按了 STOP、server 回報 estop）就不改原因
+            if (!eStopped) stopCause = StopCause.Server
             eStopped = true
         }
     }
@@ -137,7 +143,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         address = link.address,
         holding = link.holding,
         holdKey = link.holdKey,
-        resetting = link.resetting
+        resetting = link.resetting,
+        stopCause = stopCause
     )
 
     // 整個畫面從最上面畫到最下面，包含系統狀態列和導覽列的後面
@@ -154,8 +161,17 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                         scale = scale,
                         linkStatus = link.status,
                         mode = mode,
-                        canReset = !eStopped && link.status == LinkStatus.Connected && !link.holding && !link.resetting,
-                        onReset = { link.resetScene() },
+                        // 急停時也可以重置（Thomas，跟 iOS 一樣）；Release 等回覆時不行，免得兩個出口同時跑
+                        canReset = link.status == LinkStatus.Connected && !link.holding && !link.resetting && !link.releasing,
+                        onReset = {
+                            if (eStopped) {
+                                // 送出時就是急停：重置的 ok 回來才解除（PROTOCOL）。之後按 STOP 會丟掉這個 onDone
+                                link.resetScene(onDone = { eStopped = false; stopCause = null })
+                            } else {
+                                // 急停前送出的重置：回來時不能解除急停，所以不傳 onDone
+                                link.resetScene()
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
                             .windowInsetsPadding(WindowInsets.statusBars)
@@ -170,35 +186,32 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             .background(screen.color)
                     ) {
                         when {
-                            // 急停：先維持舊的急停頁，之後跟 O17b 一起改
-                            eStopped -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
-                                EStopScreen(
-                                    onRelease = { link.estopReset(onReleased = { eStopped = false }) },
-                                    note = when {
-                                        link.status != LinkStatus.Connected -> "No link. Still stopped."
-                                        link.releasing -> "Releasing…"
-                                        link.releaseRefused != null -> "Not released (${link.releaseRefused}). Hold again."
-                                        else -> null
-                                    },
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                            // 按鈕模式：上面狀態列（O17 State strip），下面接按鍵區
+                            // 按鈕模式（O17／O17a／O17b）：上面狀態列，下面接按鍵區。急停時按鍵還在，但按了不送東西
                             mode == ControlMode.Buttons -> Column(Modifier.fillMaxSize()) {
                                 StateStrip(
                                     word = screen.word,
                                     details = screen.details,
                                     tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
                                                else "Open connection panel",
-                                    onTap = { if (!eStopped) showConnection = true },
-                                    scale = scale
+                                    // 急停時不能點（不開面板，也不是按鈕）
+                                    onTap = if (eStopped) null else ({ showConnection = true }),
+                                    scale = scale,
+                                    release = if (!eStopped) null else ({
+                                        ReleaseButton(
+                                            scale = scale,
+                                            onRelease = {
+                                                link.estopReset(onReleased = { eStopped = false; stopCause = null })
+                                            }
+                                        )
+                                    })
                                 )
-                                // 按鍵區（O17）：左右 16 和垂直置中都由 buttonPadLayout() 算
+                                // 按鍵區：左右 16 和垂直置中都由 buttonPadLayout() 算
                                 ButtonPad(
                                     holdKey = link.holdKey,
-                                    onJogPress = { axis, dir -> link.jogStart(axis, dir) },
+                                    // 急停時按下不送任何東西（iOS 一樣）。server 的急停可能已經被重置解除了，不能只靠 serverEstop
+                                    onJogPress = { axis, dir -> if (!eStopped) link.jogStart(axis, dir) },
                                     onJogRelease = { axis, dir -> link.jogRelease(axis, dir) },
-                                    onGripperPress = { link.gripperStart(it) },
+                                    onGripperPress = { if (!eStopped) link.gripperStart(it) },
                                     onGripperRelease = { link.gripperRelease(it) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -206,6 +219,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     // 點了會切換顯示，但送出的速度不變（見上面 speed 的註解）
                                     speed = speed,
                                     onSpeed = { speed = it }
+                                )
+                            }
+                            // Camera 模式現在進不去；急停時先維持舊的急停頁（之後做 O13）
+                            eStopped -> Box(Modifier.fillMaxSize().padding(TeleopMetrics.margin)) {
+                                EStopScreen(
+                                    onRelease = { link.estopReset(onReleased = { eStopped = false; stopCause = null }) },
+                                    note = null,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                             // Camera 模式現在進不去，維持原樣（之後改成 O13／O3b）
@@ -250,6 +271,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             StopBand(scale = scale, onClick = {
                 showConnection = false   // 急停優先：順手關掉面板
                 link.estop()
+                if (!eStopped) stopCause = StopCause.Button   // 已經急停時不改原因（iOS 一樣）
                 eStopped = true
             })
 
@@ -265,6 +287,9 @@ private fun ControlScreenPreview() {
     ControlScreen()
 }
 
+// 急停的原因。iOS 有 5 種；Android 只分這兩種（Figma O13／O17b 畫的就是這兩種）
+enum class StopCause { Button, Server }
+
 // 操作區的狀態：顏色、大字、說明。順序照 iOS OperatingRules.state，文字照 Figma（沒畫的照 iOS）
 data class ScreenState(val color: Color, val word: String, val details: List<String> = emptyList())
 
@@ -274,10 +299,19 @@ fun screenStateOf(
     address: String,
     holding: Boolean,
     holdKey: String?,
-    resetting: Boolean
+    resetting: Boolean,
+    stopCause: StopCause? = null
 ): ScreenState = when {
-    // 急停的文字之後跟 O17b 一起做；這步只用到顏色
-    eStopped -> ScreenState(TeleopColors.stateRed, "STOPPED")
+    // O17b。原因沒記到時照 iOS 當成按了 STOP；錄影提醒那行永遠顯示（照 Figma，D1）
+    eStopped -> ScreenState(
+        TeleopColors.stateRed,
+        "STOPPED",
+        listOf(
+            if (stopCause == StopCause.Server) "The server stopped the arm" else "You pressed stop",
+            "Hold the top edge to reset",
+            "Recording, if any, stays off until a reset."
+        )
+    )
     status == LinkStatus.Disconnected ->
         ScreenState(TeleopColors.stateGrey, "Not connected", listOf("Tap here to choose a server"))
     status == LinkStatus.Connecting ->
@@ -294,66 +328,168 @@ fun screenStateOf(
     else -> ScreenState(TeleopColors.stateGreen, "Ready")
 }
 
-// 按鈕模式的狀態列（Figma O17 State strip）：大字 + 說明，整塊可以點開 Connection 面板
+// 急停時狀態列的高（iOS OperatingDrawing.strip）：(96 + 34 + 44 + 12) × s + Release 按鈕的高
+fun stopStripHeight(scale: Float): Dp =
+    (TeleopMetrics.stripHeight + TeleopMetrics.stripStopExtra + TeleopMetrics.stripReleaseNoteExtra +
+        TeleopMetrics.releaseGap).scaled(scale) + releaseHeight(scale)
+
+fun releaseHeight(scale: Float): Dp = TeleopMetrics.releaseHeight.scaled(scale, min = TeleopMetrics.releaseMin)
+
+// 按鈕模式的狀態列（Figma O17 State strip）：大字 + 說明。
+// onTap 不是 null：整塊可以點開 Connection 面板。release 不是 null（急停，O17b）：加高，最下面放 Release 按鈕
 @Composable
 fun StateStrip(
     word: String,
     details: List<String>,
     tapLabel: String,
-    onTap: () -> Unit,
+    onTap: (() -> Unit)?,
     scale: Float,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    release: (@Composable () -> Unit)? = null
 ) {
-    Box(
+    Column(
         modifier
             .fillMaxWidth()
-            .height(TeleopMetrics.stripHeight.scaled(scale))
+            .height(if (release == null) TeleopMetrics.stripHeight.scaled(scale) else stopStripHeight(scale))
             .padding(
                 horizontal = TeleopMetrics.margin,
                 vertical = TeleopMetrics.surfaceSpacing.scaled(scale)
-            )
+            ),
+        verticalArrangement = Arrangement.spacedBy(TeleopMetrics.stripSpacing.scaled(scale))
     ) {
-        // 點擊區：滿寬、比文字上下各多 8、最少 60 高（iOS）。往上移 8，文字才會留在 Figma 的位置
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .offset(y = -TeleopMetrics.connectTapExtra)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,        // iOS 是透明按鈕，按了沒有變化
-                    role = Role.Button,
-                    onClick = onTap
-                )
-                .clearAndSetSemantics { contentDescription = tapLabel }
-                .heightIn(min = TeleopMetrics.connectTapMin)
-                .padding(vertical = TeleopMetrics.connectTapExtra),
-            contentAlignment = Alignment.Center
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(TeleopMetrics.wordsSpacing)
-            ) {
-                Text(
-                    word,
-                    style = TeleopType.plain,
-                    color = Color.White,
-                    fontSize = TeleopType.stateWordButtons.scaledSp(scale, min = TeleopType.stateWordButtonsMin),
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center
-                )
-                details.forEach { line ->
-                    Text(
-                        line,
-                        style = TeleopType.plain,
-                        color = Color.White,
-                        fontSize = TeleopType.stateDetailButtons.scaledSp(scale, min = TeleopType.stateDetailButtonsMin),
-                        fontWeight = FontWeight.Medium,
-                        textAlign = TextAlign.Center
+        if (onTap != null) {
+            // 點擊區：滿寬、比文字上下各多 8、最少 60 高（iOS）。往上移 8，文字才會留在 Figma 的位置
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .offset(y = -TeleopMetrics.connectTapExtra)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,        // iOS 是透明按鈕，按了沒有變化
+                        role = Role.Button,
+                        onClick = onTap
                     )
-                }
+                    .clearAndSetSemantics { contentDescription = tapLabel }
+                    .heightIn(min = TeleopMetrics.connectTapMin)
+                    .padding(vertical = TeleopMetrics.connectTapExtra),
+                contentAlignment = Alignment.Center
+            ) {
+                StateWords(word, details, scale)
+            }
+        } else {
+            // 不能點（急停）：文字直接貼在上內距下面
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                StateWords(word, details, scale)
             }
         }
+        if (release != null) {
+            Spacer(Modifier.weight(1f))
+            release()
+        }
     }
+}
+
+// 狀態大字 + 說明各行：白色、置中、間距 4
+@Composable
+private fun StateWords(word: String, details: List<String>, scale: Float) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(TeleopMetrics.wordsSpacing)
+    ) {
+        Text(
+            word,
+            style = TeleopType.plain,
+            color = Color.White,
+            fontSize = TeleopType.stateWordButtons.scaledSp(scale, min = TeleopType.stateWordButtonsMin),
+            fontWeight = FontWeight.Bold,
+            textAlign = TextAlign.Center
+        )
+        details.forEach { line ->
+            Text(
+                line,
+                style = TeleopType.plain,
+                color = Color.White,
+                fontSize = TeleopType.stateDetailButtons.scaledSp(scale, min = TeleopType.stateDetailButtonsMin),
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+// Release, keep scene（O17b）：按住 1 秒送 estop_reset。手勢跟舊的 HoldToReleaseButton 一樣，只換外觀：
+// 白底、1 的框（#475569 25%）、按住時從左往右填一層橘色 35%（iOS HoldButton）
+@Composable
+fun ReleaseButton(scale: Float, onRelease: () -> Unit, modifier: Modifier = Modifier) {
+    val progress = remember { Animatable(0f) }      // 0f ~ 1f，會動的數字
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(TeleopMetrics.corner)
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(releaseHeight(scale))
+            .clip(shape)
+            .background(Color.White)
+            .border(TeleopMetrics.releaseBorder, TeleopColors.releaseBorder, shape)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onPress = {
+                        // ① 手指按下：開始跑 1 秒的進度
+                        val job = scope.launch {
+                            progress.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 1000, easing = LinearEasing)
+                            )
+                            // ③ 跑滿了才會執行到這裡
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onRelease()
+                        }
+                        // ② 在這裡等，直到手指放開
+                        tryAwaitRelease()
+                        // ④ 手指放開了：如果還沒跑完就取消，進度歸零
+                        job.cancel()
+                        progress.snapTo(0f)
+                    }
+                )
+            }
+            .semantics(mergeDescendants = true) { role = Role.Button },
+        contentAlignment = Alignment.Center
+    ) {
+        // 進度：從左邊長到右邊
+        Box(
+            Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .fillMaxWidth(progress.value)
+                .background(TeleopColors.releaseProgress)
+        )
+        BasicText(
+            "Release, keep scene (hold 1 s)",
+            style = TeleopType.plain.copy(color = TeleopColors.band, fontWeight = FontWeight.Medium),
+            maxLines = 1,
+            softWrap = false,
+            autoSize = TextAutoSize.StepBased(
+                minFontSize = TeleopType.key * TeleopType.releaseAutoSizeMin,
+                maxFontSize = TeleopType.key
+            )
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFFB91C1C, widthDp = 412, heightDp = 258)
+@Composable
+private fun StopStripPreview() {
+    val scale = 915f / 874f
+    StateStrip(
+        word = "STOPPED",
+        details = listOf("The server stopped the arm", "Hold the top edge to reset", "Recording, if any, stays off until a reset."),
+        tapLabel = "",
+        onTap = null,
+        scale = scale,
+        release = { ReleaseButton(scale = scale, onRelease = {}) }
+    )
 }
 
 @Preview(showBackground = true, backgroundColor = 0xFF64748B, widthDp = 412, heightDp = 101)

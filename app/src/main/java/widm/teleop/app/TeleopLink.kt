@@ -85,6 +85,7 @@ class TeleopLink {
     private val clearResetFailed = Runnable { resetFailed = false }
     private var resetSeq = 0L
     private var resetRetried = false
+    private var onResetDone: (() -> Unit)? = null   // run once on the reset's `ok`; dropped by endReset (STOP, failure, link loss)
 
     private val resetRetry = Runnable { if (resetting) sendReset() }
     private val resetTimeout = Runnable { if (resetting) failReset("no answer within 10 s") }
@@ -207,9 +208,10 @@ class TeleopLink {
         onReleased = null
     }
 
-    /** Top band held 2 s: put the scene back as it started. */
-    fun resetScene() {
+    /** Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`. */
+    fun resetScene(onDone: (() -> Unit)? = null) {
         if (status != LinkStatus.Connected || holding || resetting) return
+        onResetDone = onDone
         resetFailed = false
         mainHandler.removeCallbacks(clearResetFailed)
         resetting = true
@@ -225,7 +227,9 @@ class TeleopLink {
 
     private fun onResetAck(ackStatus: String, reason: String) {
         if (ackStatus == "ok") {
+            val done = onResetDone
             endReset()
+            done?.invoke()
             return
         }
         if (reason == "busy" && !resetRetried) {
@@ -238,6 +242,7 @@ class TeleopLink {
 
     private fun endReset() {
         resetting = false
+        onResetDone = null
         mainHandler.removeCallbacks(resetRetry)
         mainHandler.removeCallbacks(resetTimeout)
     }

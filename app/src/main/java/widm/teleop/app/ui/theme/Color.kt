@@ -35,4 +35,6 @@ object TeleopColors {
     val keyBorder = band.copy(alpha = 0.4f)            // 沒按下的鍵的框
     val speedLabelBg = Color.White.copy(alpha = 0.85f) // 十字中間的 Coarse 小標籤
     val surfaceHint = Color.White.copy(alpha = 0.7f)   // Thumb + turn… 提示
+    val releaseBorder = textSecondary.copy(alpha = 0.25f)  // Release, keep scene 的框（O17b）
+    val releaseProgress = statusAmber.copy(alpha = 0.35f)  // Release 按住時從左往右填的那層（iOS）
 }

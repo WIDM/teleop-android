@@ -30,6 +30,10 @@ object TeleopMetrics {
     val statusRowSpacing = 3f  // REC 那行和 Hold to reset 那行之間
     val releaseHeight = 60f    // Release, keep scene 按鈕的高度
     val stripHeight = 96f      // 按鈕模式的狀態列（Ready、Moving…那塊）
+    // 急停時狀態列加高（iOS OperatingDrawing.strip）：+34，錄影提醒那行 +44，Release 按鈕 + 12
+    val stripStopExtra = 34f
+    val stripReleaseNoteExtra = 44f
+    val releaseGap = 12f
 
     // ── 不縮放的：直接是 dp ──
     val margin = 16.dp         // 左右邊界；按鍵之間
@@ -64,6 +68,10 @@ object TeleopMetrics {
     val keyPaddingH = 4.dp         // 按鍵左右內距
     val speedLabelPaddingH = 8.dp  // 十字中間的 Fine 小標籤
     val speedLabelPaddingV = 3.dp
+
+    // Release, keep scene 按鈕
+    val releaseMin = 60f           // 縮放後最少 60 高（iOS max(60, 60 × scale)）
+    val releaseBorder = 1.dp
 }
 
 /** 字級的基準值。 */
@@ -91,6 +99,7 @@ object TeleopType {
     val key = 17.sp              // 按鍵、Fine/Coarse、Release 按鈕
     val speedLabel = 15.sp
     val autoSizeMin = 0.6f       // 按鍵字放不下時最多縮到 60%（iOS minimumScaleFactor）
+    val releaseAutoSizeMin = 0.8f // Release 按鈕的字最多縮到 80%（iOS HoldButton）
 
     // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
     val plain = TextStyle(letterSpacing = 0.sp)
