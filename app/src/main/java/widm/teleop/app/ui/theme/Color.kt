@@ -38,7 +38,7 @@ object TeleopColors {
     val releaseBorder = textSecondary.copy(alpha = 0.25f)  // Release, keep scene 的框（O17b）
     val releaseProgress = statusAmber.copy(alpha = 0.35f)  // Release 按住時從左往右填的那層（iOS）
 
-    // 開發用設定頁（Figma S6）
+    // 設定頁（Figma S6、S6b、S6c）
     val settingsBg = Color(0xFFF8FAFC)         // 整頁、Header
     val settingsForm = Color(0xFFF2F2F7)       // 表單區
     val settingsSeparator = Color(0xFFE8E8E8)  // 列之間的線
@@ -49,5 +49,7 @@ object TeleopColors {
     val fieldBg = textSecondary.copy(alpha = 0.08f)       // 位址欄底
     val fieldError = statusAmber.copy(alpha = 0.15f)      // 位址欄底，連不上時（S1，3-7b）
     val fieldPlaceholder = band.copy(alpha = 0.35f)       // 位址欄的灰色提示 192.168.0.10:8765
-    val disabledBorder = band.copy(alpha = 0.2f)          // 不能按的按鈕的框（Practice without a robot）
+    val practice = Color(0xFF7C3AED)                      // Practice without a robot 的字
+    val practiceBorder = practice.copy(alpha = 0.4f)      // Practice without a robot 的框
+    const val disabledAlpha = 0.4f                        // 不能按的按鈕整顆的不透明度（S1c）
 }

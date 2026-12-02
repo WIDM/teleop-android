@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -49,7 +50,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
 import widm.teleop.app.ui.theme.TeleopType
 
 /**
- * 連線頁（Figma S1d；連不上時 S1）：輸入 server 位址、Connect、Back；Practice without a robot 先變灰；最下面一樣有 STOP。
+ * 連線頁（Figma S1d；連不上時 S1）：輸入 server 位址、Connect、Back；Practice without a robot 先不能按；最下面一樣有 STOP。
  * 全螢幕，不是蓋在操作畫面上的面板。數值都不縮放（S1 的 STOP 是 72 高、字 26）。
  *
  * 只負責畫和回報按了什麼；連線、存位址、什麼時候回操作畫面都由 ControlScreen 決定。
@@ -136,10 +137,10 @@ fun ConnectScreen(
                 }
             }
 
-            // 練習模式還沒做：照 Figma 放著，但變灰、不能按（TalkBack 唸成停用）
+            // 練習模式還沒做：照 Figma 放著，但不能按（S1c：紫色，整顆 40%；TalkBack 唸成停用）
             PageButton(
                 "Practice without a robot", onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
-                fill = Color.White, textColor = TeleopColors.settingsDisabled, border = TeleopColors.disabledBorder
+                fill = Color.White, textColor = TeleopColors.practice, border = TeleopColors.practiceBorder
             )
         }
 
@@ -149,9 +150,29 @@ fun ConnectScreen(
     }
 }
 
-// 位址欄：高 48、圓角 12、左右 12、淡灰底（連不上時橘色）；等寬字 16；沒打字時灰色提示 192.168.0.10:8765
+// 位址欄：高 48、圓角 12、左右 12、淡灰底（連不上時橘色）
 @Composable
 private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: () -> Unit, error: Boolean) {
+    AddressTextField(
+        value, onValueChange, onGo,
+        boxModifier = Modifier
+            .fillMaxWidth()
+            .height(TeleopMetrics.fieldHeight)
+            .clip(RoundedCornerShape(TeleopMetrics.corner))
+            .background(if (error) TeleopColors.fieldError else TeleopColors.fieldBg)   // S1：橘色 15%
+            .padding(horizontal = TeleopMetrics.fieldPadding)
+    )
+}
+
+// 打位址的欄位，連線頁和設定頁共用：等寬字 16；沒打字時灰色提示 192.168.0.10:8765。外框由 boxModifier 決定。
+// onGo 不是 null：鍵盤右下角是 Go，等於按 Connect（連線頁）；null：是 Done，只收起鍵盤（設定頁，iOS 一樣）
+@Composable
+internal fun AddressTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    onGo: (() -> Unit)?,
+    boxModifier: Modifier
+) {
     val textStyle = TeleopType.plain.copy(
         color = TeleopColors.band,
         fontSize = TeleopType.connectButton,
@@ -167,22 +188,14 @@ private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: (
             capitalization = KeyboardCapitalization.None,
             autoCorrectEnabled = false,
             keyboardType = KeyboardType.Uri,     // 有數字、點、冒號
-            imeAction = ImeAction.Go
+            imeAction = if (onGo != null) ImeAction.Go else ImeAction.Done
         ),
-        keyboardActions = KeyboardActions(onGo = { onGo() }),   // 鍵盤上的 Go = 按 Connect（iOS 一樣）
+        keyboardActions = if (onGo != null) KeyboardActions(onGo = { onGo() }) else KeyboardActions.Default,
         modifier = Modifier
             .fillMaxWidth()
             .semantics { contentDescription = "Server address" },
         decorationBox = { inner ->
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .height(TeleopMetrics.fieldHeight)
-                    .clip(RoundedCornerShape(TeleopMetrics.corner))
-                    .background(if (error) TeleopColors.fieldError else TeleopColors.fieldBg)   // S1：橘色 15%
-                    .padding(horizontal = TeleopMetrics.fieldPadding),
-                contentAlignment = Alignment.CenterStart
-            ) {
+            Box(boxModifier, contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
                     Text("192.168.0.10:8765", style = textStyle.copy(color = TeleopColors.fieldPlaceholder))
                 }
@@ -192,9 +205,9 @@ private fun AddressField(value: String, onValueChange: (String) -> Unit, onGo: (
     )
 }
 
-// 連線頁的按鈕：高 48、圓角 12、字 Medium 16 置中；border 不是 null 就畫 1.5 的內框
+// 連線頁和設定頁的按鈕：高 48、圓角 12、字 Medium 16 置中；border 不是 null 就畫 1.5 的內框；不能按時整顆 40%
 @Composable
-private fun PageButton(
+internal fun PageButton(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -207,6 +220,7 @@ private fun PageButton(
     Box(
         modifier
             .height(TeleopMetrics.fieldHeight)
+            .alpha(if (enabled) 1f else TeleopColors.disabledAlpha)
             .clip(shape)
             .background(fill)
             .then(if (border != null) Modifier.border(TeleopMetrics.keyBorder, border, shape) else Modifier)

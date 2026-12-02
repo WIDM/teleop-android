@@ -54,6 +54,13 @@ fun serverUrlOf(address: String): String? {
 }
 
 /**
+ * App 打開或回前景時要自動連的位址；null 就不連。
+ * 沒存過位址不連（F5）；使用者在設定頁按了 Disconnect 也不連，直到他自己再按 Connect。
+ */
+fun autoConnectAddress(saved: String, userDisconnected: Boolean): String? =
+    if (saved.isEmpty() || userDisconnected) null else saved
+
+/**
  * 收到 server 的 welcome 之後，第一件事要送的訊息（PROTOCOL「The emergency stop」）：
  * 手機在急停狀態時先送 `estop`，因為新的 server（或重新啟動過的 server）不知道有急停。
  * 連線頁換 server、App 回前景重連都算。

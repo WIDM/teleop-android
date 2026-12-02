@@ -73,7 +73,7 @@ object TeleopMetrics {
     val releaseMin = 60f           // 縮放後最少 60 高（iOS max(60, 60 × scale)）
     val releaseBorder = 1.dp
 
-    // 開發用設定頁（Figma S6）：都不縮放
+    // 設定頁（Figma S6、S6b、S6c）：都不縮放
     val settingsHeader = 48.dp      // Settings／Done 那一列
     val settingsDoneWidth = 56.dp   // Done 的點擊框
     val settingsRow = 51.dp         // 每一列
@@ -83,6 +83,10 @@ object TeleopMetrics {
     val settingsHeaderGap = 10.dp   // 區段標題 → 卡片
     val settingsCheck = 20.dp       // 選中的打勾
     val settingsSeparator = 1.dp
+    val settingsSectionGap = 27.33.dp      // 卡片 → 下一個區段標題
+    val settingsButtonsPadding = 15.33.dp  // Connect／Disconnect 的上下內距
+    val stoppedBandPadding = 8.dp          // 急停紅色提示：狀態列下面、最下面
+    val stoppedBandGap = 2.dp              // STOPPED 和說明之間
 
     // 連線頁（Figma S1d）：都不縮放
     val connectTop = 12.dp         // 狀態列 → 標題
@@ -123,10 +127,13 @@ object TeleopType {
     val autoSizeMin = 0.6f       // 按鍵字放不下時最多縮到 60%（iOS minimumScaleFactor）
     val releaseAutoSizeMin = 0.8f // Release 按鈕的字最多縮到 80%（iOS HoldButton）
 
-    // 開發用設定頁（Figma S6）
+    // 設定頁（Figma S6、S6b、S6c）
     val settingsTitle = 20.sp       // Settings（Bold）
     val settingsDone = 16.sp        // Done（Regular）
-    val settingsRow = 17.sp         // 列的字（Regular）、區段標題 Control（Medium）
+    val settingsRow = 17.sp         // 列的字（Regular）、區段標題 Control、Server（Medium）
+    val stoppedWord = 20.sp         // 急停紅色提示的 STOPPED（Black）
+    val stoppedLine = 15.sp         // 急停紅色提示的說明（Medium）
+    val stoppedLineHeight = 18.sp
 
     // 連線頁（Figma S1d）
     val connectTitle = 28.sp        // Connect（Bold）

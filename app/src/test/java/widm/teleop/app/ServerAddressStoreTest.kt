@@ -43,4 +43,11 @@ class ServerAddressStoreTest {
         assertEquals(listOf("estop"), firstMessagesAfterWelcome(phoneStopped = true))
         assertEquals(emptyList<String>(), firstMessagesAfterWelcome(phoneStopped = false))
     }
+
+    @Test
+    fun autoConnectsToTheSavedAddressUnlessTheUserDisconnected() {
+        assertEquals("10.0.2.2:8766", autoConnectAddress("10.0.2.2:8766", userDisconnected = false))
+        assertNull(autoConnectAddress("10.0.2.2:8766", userDisconnected = true))
+        assertNull(autoConnectAddress("", userDisconnected = false))   // F5
+    }
 }

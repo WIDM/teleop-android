@@ -108,12 +108,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var showConnection by rememberSaveable { mutableStateOf(false) }
     // 連線頁（S1d）：全螢幕，蓋掉操作畫面
     var showConnect by rememberSaveable { mutableStateOf(false) }
-    // 連線頁位址欄裡的字（還沒按 Connect 前不存）
+    // 連線頁和設定頁位址欄裡的字（還沒按 Connect 前不存）
     var addressText by rememberSaveable { mutableStateOf("") }
     // 連線頁的「連不上」（S1）：從連線頁按 Connect 開始的嘗試，失敗了就顯示（3-7b）
     var attempt by remember { mutableStateOf(ConnectAttempt()) }
-    // 開發用設定頁（只有 Mode；只在 debug build 打得開）
+    // 設定頁（Mode、Server）
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    // 在設定頁按了 Disconnect：切背景再回來也不要自動連，直到再按 Connect
+    var userDisconnected by rememberSaveable { mutableStateOf(false) }
     var eStopped by rememberSaveable { mutableStateOf(false) }
     var mode by rememberSaveable { mutableStateOf(ControlMode.Buttons) }
     // 速度軌道選的是哪一邊。只改畫面：TeleopLink 送的 step 固定（方向鍵 fine、夾爪 coarse），之後另開票接上
@@ -131,8 +133,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     // Connect while the app is on screen; going to the background closes the link (and stops any hold).
     // 用存下來的位址連；沒存過就不連，操作畫面顯示 Not connected（iOS 一樣，Thomas F5）
     LifecycleStartEffect(link) {
-        val saved = addressStore.load()
-        if (saved.isNotEmpty()) link.connect(saved)
+        autoConnectAddress(addressStore.load(), userDisconnected)?.let { link.connect(it) }
         onStopOrDispose { link.close() }
     }
 
@@ -166,6 +167,24 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         showConnect = true
     }
 
+    // 設定頁的 Connect：留在設定頁，連不上也不顯示錯誤（S1 只看連線頁按的 Connect）
+    fun connectFromSettings() {
+        if (link.connect(addressText)) {
+            addressStore.save(addressText)
+            userDisconnected = false
+            attempt = ConnectAttempt()   // 位址讀得懂的 Connect 會清掉連線頁留著的錯誤（iOS 一樣）
+        }
+    }
+
+    // 設定頁的 Disconnect：自己關連線，打開連線頁，不帶錯誤。位址欄留著剛剛打的字（iOS 一樣）
+    fun disconnectFromSettings() {
+        userDisconnected = true
+        attempt = ConnectAttempt()
+        link.close()
+        showSettings = false
+        showConnect = true
+    }
+
     // STOP（操作畫面和連線頁同一個）：急停優先，順手關掉面板、設定頁、連線頁
     fun pressStop() {
         showConnection = false
@@ -179,12 +198,12 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     // The server can stop on its own (another client, a safety rule): show the E-stop screen then too.
     // A counter, not the flag, so two quick changes within one frame still trigger it.
     LaunchedEffect(link.serverEstopCount) {
-        if (link.serverEstopCount > 0) {
+        // 已經是急停就什麼都不改：不改原因，也不關設定頁（急停時在設定頁按 Connect，F4 會讓 server 再回報一次 estop）
+        if (link.serverEstopCount > 0 && !eStopped) {
             showConnection = false
             showSettings = false
             showConnect = false      // 急停畫面不能被蓋住（iOS 一樣）
-            // 已經是急停（例如自己按了 STOP、server 回報 estop）就不改原因
-            if (!eStopped) stopCause = StopCause.Server
+            stopCause = StopCause.Server
             eStopped = true
         }
     }
@@ -215,13 +234,17 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                 onConnect = {
                     val accepted = link.connect(addressText)
                     attempt = attempt.pressedConnect(accepted)
-                    if (accepted) addressStore.save(addressText)
+                    if (accepted) {
+                        addressStore.save(addressText)
+                        userDisconnected = false
+                    }
                 },
                 onBack = { showConnect = false },
                 onStop = { pressStop() }
             )
         } else {
-            Column(Modifier.fillMaxSize()) {
+            // 設定頁開著時跟著鍵盤往上縮：位址欄捲得到，STOP 留在鍵盤上面（跟連線頁一樣）
+            Column(Modifier.fillMaxSize().then(if (showSettings) Modifier.imePadding() else Modifier)) {
                 // ①② 頂部列＋操作區包在同一個 Box，遮罩才能兩個一起蓋（跟改之前一樣，只有 STOP 露在外面）
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     Column(Modifier.fillMaxSize()) {
@@ -241,13 +264,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     link.resetScene()
                                 }
                             },
-                            // 齒輪：debug build 點了打開開發用設定頁；按住按鍵時不開（iOS 一樣）；release build 不做事
-                            onGear = if (BuildConfig.DEBUG) ({
+                            // 齒輪：打開設定頁，位址欄放上次存的位址；按住按鍵時不開（iOS 一樣）
+                            onGear = {
                                 if (!link.holding) {
                                     showConnection = false
+                                    addressText = addressStore.load()
                                     showSettings = true
                                 }
-                            }) else null,
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.statusBars)
@@ -338,10 +362,15 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                     }
 
                     if (showSettings) {
-                        // 開發用設定頁：蓋住頂部列和操作區；間隙和 STOP 在外面，照常可以按
+                        // 設定頁：蓋住頂部列和操作區；間隙和 STOP 在外面，照常可以按
                         SettingsPanel(
                             mode = mode,
                             onSelect = { mode = it },
+                            stopped = eStopped,
+                            address = addressText,
+                            onAddressChange = { addressText = it },
+                            onConnect = { connectFromSettings() },
+                            onDisconnect = { disconnectFromSettings() },
                             onDone = { showSettings = false },
                             modifier = Modifier.matchParentSize()
                         )
@@ -652,7 +681,7 @@ fun TopBand(
 
     Box(modifier) {
         Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-            // 齒輪：onGear 不是 null（debug build）就能點；null 就不做事。不在長按重置的範圍裡
+            // 齒輪：onGear 不是 null 就能點（打開設定頁）。不在長按重置的範圍裡
             val gearTap = if (onGear != null) Modifier.clickable(role = Role.Button, onClick = onGear) else Modifier
             Box(
                 Modifier.size(TeleopMetrics.gear.scaled(scale)).then(gearTap),
