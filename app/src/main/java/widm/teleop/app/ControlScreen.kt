@@ -53,7 +53,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalHapticFeedback
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.rounded.Settings
@@ -112,6 +111,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     var addressText by rememberSaveable { mutableStateOf("") }
     // 連線頁的「連不上」（S1）：從連線頁按 Connect 開始的嘗試，失敗了就顯示（3-7b）
     var attempt by remember { mutableStateOf(ConnectAttempt()) }
+    // 連線中斷（S1a、Link lost），和「操作畫面是不是從連線頁回來的」
+    var loss by rememberSaveable(stateSaver = LinkLoss.Saver) { mutableStateOf(LinkLoss()) }
     // 設定頁（Mode、Server）
     var showSettings by rememberSaveable { mutableStateOf(false) }
     // 在設定頁按了 Disconnect：切背景再回來也不要自動連，直到再按 Connect
@@ -127,37 +128,57 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     val addressStore = remember { ServerAddressStore.forContext(context) }
 
     // 手機在急停時，連上任何 server（換 server、回前景重連）都先送 estop（PROTOCOL，Thomas F4）
-    val stoppedNow by rememberUpdatedState(eStopped)
-    SideEffect { link.isPhoneStopped = { stoppedNow } }
+    // 直接讀 eStopped：經過 rememberUpdatedState 要等重組，剛按 STOP 的那一刻會讀到舊值
+    SideEffect {
+        link.isPhoneStopped = { eStopped }
+        link.onLost = { wasConnected, serverStopped ->
+            attempt = attempt.lost(wasConnected)
+            loss = loss.lost(wasConnected)
+            // 連著斷掉、沒急停、不是從連線頁回來的：關掉面板和設定頁，跳到連線頁 S1a（F2、G4、H2）
+            if (loss.jumpsToConnect(wasConnected, phoneStopped = eStopped, serverStopped = serverStopped) && !showConnect) {
+                showConnection = false
+                showSettings = false
+                addressText = addressStore.load()
+                showConnect = true
+            }
+        }
+    }
 
     // Connect while the app is on screen; going to the background closes the link (and stops any hold).
     // 用存下來的位址連；沒存過就不連，操作畫面顯示 Not connected（iOS 一樣，Thomas F5）
     LifecycleStartEffect(link) {
         autoConnectAddress(addressStore.load(), userDisconnected)?.let { link.connect(it) }
-        onStopOrDispose { link.close() }
+        onStopOrDispose {
+            // 自己關的：不算中斷，也不再等連線頁那次嘗試，所以回來不會有 S1a 或 S1
+            loss = loss.leftForeground()
+            attempt = attempt.stopWaiting()
+            link.close()
+        }
     }
 
     // 在連線頁按了 Connect：真的連上（Connected）才回操作畫面；連線中留在連線頁（iOS 一樣）
     LaunchedEffect(link.status) {
-        if (showConnect && link.status == LinkStatus.Connected) showConnect = false
-    }
-
-    // 連線狀態每次改變都告訴 attempt（要知道「從哪裡變成什麼」，才分得出「還沒連上就斷了」）
-    LaunchedEffect(link) {
-        var previous = link.status
-        snapshotFlow { link.status }.collect { now ->
-            attempt = attempt.linkChanged(previous, now)
-            previous = now
+        if (link.status == LinkStatus.Connected) {
+            attempt = attempt.connected()
+            loss = loss.connected()
+            if (showConnect) {
+                loss = loss.returnedFromConnect()
+                showConnect = false
+            }
         }
     }
 
     // 離開連線頁就不再等那次嘗試的結果（之後失敗也不算 S1）
     LaunchedEffect(showConnect) {
-        if (!showConnect) attempt = attempt.leftPage()
+        if (!showConnect) attempt = attempt.stopWaiting()
     }
 
     // 連線頁的 Back 和系統返回手勢：回操作畫面，連線狀態不變
-    BackHandler(enabled = showConnect) { showConnect = false }
+    fun backFromConnect() {
+        loss = loss.returnedFromConnect()
+        showConnect = false
+    }
+    BackHandler(enabled = showConnect) { backFromConnect() }
 
     // 沒連上時點狀態文字（Tap here to choose a server）：打開連線頁，位址欄放上次存的位址（Thomas F1）
     fun openConnect() {
@@ -165,6 +186,20 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         showSettings = false
         addressText = addressStore.load()
         showConnect = true
+    }
+
+    // 齒輪、Link lost（G2）、急停而且沒連線（G3）都打開設定頁，位址欄放上次存的位址
+    fun openSettings() {
+        showConnection = false
+        addressText = addressStore.load()
+        showSettings = true
+    }
+
+    // 急停解除了（Release，或急停中的重置）
+    fun leaveStop() {
+        eStopped = false
+        stopCause = null
+        loss = loss.returnedAnotherWay()
     }
 
     // 設定頁的 Connect：留在設定頁，連不上也不顯示錯誤（S1 只看連線頁按的 Connect）
@@ -180,6 +215,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     fun disconnectFromSettings() {
         userDisconnected = true
         attempt = ConnectAttempt()
+        loss = loss.disconnected()
         link.close()
         showSettings = false
         showConnect = true
@@ -217,8 +253,23 @@ fun ControlScreen(modifier: Modifier = Modifier) {
         holdKey = link.holdKey,
         resetting = link.resetting,
         stopCause = stopCause,
-        mode = mode
+        mode = mode,
+        connectionLost = loss.connectionLost
     )
+
+    // 點狀態文字去哪裡（null = 不能點）。tapLabel 是 null 時 TalkBack 照唸畫面上的字（STOPPED、Link lost 不能被蓋掉）
+    val stateTap = stateTapOf(eStopped, link.status, loss.connectionLost)
+    val onStateTap: (() -> Unit)? = when (stateTap) {
+        StateTap.None -> null
+        StateTap.ConnectPage -> ({ openConnect() })
+        StateTap.Settings -> ({ openSettings() })
+        StateTap.Panel -> ({ showConnection = true })
+    }
+    val stateTapLabel: String? = when (stateTap) {
+        StateTap.ConnectPage -> "Tap here to choose a server"
+        StateTap.Panel -> "Open connection panel"
+        StateTap.None, StateTap.Settings -> null
+    }
 
     // 整個畫面從最上面畫到最下面，包含系統狀態列和導覽列的後面
     BoxWithConstraints(modifier.fillMaxSize().background(TeleopColors.band)) {
@@ -230,6 +281,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
             ConnectScreen(
                 address = addressText,
                 error = attempt.error,
+                connectionLost = loss.connectionLost,
                 onAddressChange = { addressText = it },   // 改字不清錯誤（iOS 一樣）
                 onConnect = {
                     val accepted = link.connect(addressText)
@@ -239,7 +291,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                         userDisconnected = false
                     }
                 },
-                onBack = { showConnect = false },
+                onBack = { backFromConnect() },
                 onStop = { pressStop() }
             )
         } else {
@@ -258,20 +310,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             onReset = {
                                 if (eStopped) {
                                     // 送出時就是急停：重置的 ok 回來才解除（PROTOCOL）。之後按 STOP 會丟掉這個 onDone
-                                    link.resetScene(onDone = { eStopped = false; stopCause = null })
+                                    link.resetScene(onDone = { leaveStop() })
                                 } else {
                                     // 急停前送出的重置：回來時不能解除急停，所以不傳 onDone
                                     link.resetScene()
                                 }
                             },
-                            // 齒輪：打開設定頁，位址欄放上次存的位址；按住按鍵時不開（iOS 一樣）
-                            onGear = {
-                                if (!link.holding) {
-                                    showConnection = false
-                                    addressText = addressStore.load()
-                                    showSettings = true
-                                }
-                            },
+                            // 齒輪：打開設定頁；按住按鍵時不開（iOS 一樣）
+                            onGear = { if (!link.holding) openSettings() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .windowInsetsPadding(WindowInsets.statusBars)
@@ -291,16 +337,14 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     StateStrip(
                                         word = screen.word,
                                         details = screen.details,
-                                        tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
-                                                   else "Open connection panel",
-                                        // 急停時不能點（不開面板，也不是按鈕）
-                                        onTap = if (eStopped) null else ({ if (link.status == LinkStatus.Disconnected) openConnect() else showConnection = true }),
+                                        tapLabel = stateTapLabel,
+                                        onTap = onStateTap,
                                         scale = scale,
                                         release = if (!eStopped) null else ({
                                             ReleaseButton(
                                                 scale = scale,
                                                 onRelease = {
-                                                    link.estopReset(onReleased = { eStopped = false; stopCause = null })
+                                                    link.estopReset(onReleased = { leaveStop() })
                                                 }
                                             )
                                         })
@@ -326,9 +370,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                 else -> PhoneSurface(
                                     word = screen.word,
                                     details = screen.details,
-                                    tapLabel = if (link.status == LinkStatus.Disconnected) "Tap here to choose a server"
-                                               else "Open connection panel",
-                                    onTap = if (eStopped) null else ({ if (link.status == LinkStatus.Disconnected) openConnect() else showConnection = true }),
+                                    tapLabel = stateTapLabel,
+                                    onTap = onStateTap,
                                     scale = scale
                                 )
                             }
@@ -371,7 +414,10 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             onAddressChange = { addressText = it },
                             onConnect = { connectFromSettings() },
                             onDisconnect = { disconnectFromSettings() },
-                            onDone = { showSettings = false },
+                            onDone = {
+                                loss = loss.returnedAnotherWay()
+                                showSettings = false
+                            },
                             modifier = Modifier.matchParentSize()
                         )
                     }
@@ -410,7 +456,8 @@ fun screenStateOf(
     holdKey: String?,
     resetting: Boolean,
     stopCause: StopCause? = null,
-    mode: ControlMode = ControlMode.Buttons
+    mode: ControlMode = ControlMode.Buttons,
+    connectionLost: Boolean = false
 ): ScreenState = when {
     // 原因沒記到時照 iOS 當成按了 STOP。
     // Buttons 模式照 O17b：有 Release，所以加錄影提醒（D1）；Camera 模式照 O13：只能重置，沒有那行（E5）
@@ -423,10 +470,13 @@ fun screenStateOf(
             if (mode == ControlMode.Buttons) "Recording, if any, stays off until a reset." else null
         )
     )
-    status == LinkStatus.Disconnected ->
-        ScreenState(TeleopColors.stateGrey, "Not connected", listOf("Tap here to choose a server"))
     status == LinkStatus.Connecting ->
         ScreenState(TeleopColors.stateGrey, "Connecting", if (address.isEmpty()) emptyList() else listOf(address))
+    // O14：本來連著、後來斷了
+    status == LinkStatus.Disconnected && connectionLost ->
+        ScreenState(TeleopColors.stateDarkGrey, "Link lost", listOf("Connect again in Settings"))
+    status == LinkStatus.Disconnected ->
+        ScreenState(TeleopColors.stateGrey, "Not connected", listOf("Tap here to choose a server"))
     holding -> ScreenState(
         TeleopColors.stateBlue,
         when (holdKey) {
@@ -447,12 +497,12 @@ fun stopStripHeight(scale: Float): Dp =
 fun releaseHeight(scale: Float): Dp = TeleopMetrics.releaseHeight.scaled(scale, min = TeleopMetrics.releaseMin)
 
 // 按鈕模式的狀態列（Figma O17 State strip）：大字 + 說明。
-// onTap 不是 null：整塊可以點開 Connection 面板。release 不是 null（急停，O17b）：加高，最下面放 Release 按鈕
+// onTap 不是 null：整塊可以點。release 不是 null（急停，O17b）：加高，最下面放 Release 按鈕
 @Composable
 fun StateStrip(
     word: String,
     details: List<String>,
-    tapLabel: String,
+    tapLabel: String?,
     onTap: (() -> Unit)?,
     scale: Float,
     modifier: Modifier = Modifier,
@@ -487,7 +537,7 @@ fun StateStrip(
 fun PhoneSurface(
     word: String,
     details: List<String>,
-    tapLabel: String,
+    tapLabel: String?,
     onTap: (() -> Unit)?,
     scale: Float,
     modifier: Modifier = Modifier
@@ -510,12 +560,13 @@ fun PhoneSurface(
     }
 }
 
-// 狀態文字那一塊。onTap 不是 null：可以點開 Connection 面板（滿寬、比文字上下各多 8、最少 60 高，iOS）
+// 狀態文字那一塊。onTap 不是 null：可以點（滿寬、比文字上下各多 8、最少 60 高，iOS）。
+// tapLabel 不是 null：TalkBack 用它代替畫面上的字；null：照唸畫面上的字，再說可以打開設定頁
 @Composable
 private fun StateWordsArea(
     word: String,
     details: List<String>,
-    tapLabel: String,
+    tapLabel: String?,
     onTap: (() -> Unit)?,
     wordSize: TextUnit,
     detailSize: TextUnit
@@ -530,9 +581,10 @@ private fun StateWordsArea(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,        // iOS 是透明按鈕，按了沒有變化
                     role = Role.Button,
+                    onClickLabel = if (tapLabel == null) "Open Settings" else null,
                     onClick = onTap
                 )
-                .clearAndSetSemantics { contentDescription = tapLabel }
+                .then(if (tapLabel != null) Modifier.clearAndSetSemantics { contentDescription = tapLabel } else Modifier)
                 .heightIn(min = TeleopMetrics.connectTapMin)
                 .padding(vertical = TeleopMetrics.connectTapExtra),
             contentAlignment = Alignment.Center

@@ -113,6 +113,13 @@ class TeleopLink {
     var isPhoneStopped: () -> Boolean = { false }
 
     /**
+     * 連線真的斷掉了（server 關掉、網路錯誤、逾時）。自己關的（[close]，包括 [connect] 開頭那次）不會呼叫：
+     * close() 先把 socket 清掉，之後才到的舊回呼在 lost() 就被擋掉。
+     * wasConnected：斷之前是 Connected（否則是這次沒連上）。serverStopped：斷之前 server 回報在急停。
+     */
+    var onLost: (wasConnected: Boolean, serverStopped: Boolean) -> Unit = { _, _ -> }
+
+    /**
      * 連到 [address]（`host:port`，可以有 `ws://`）。位址讀不懂就什麼都不做、回 false（目前的連線也不動）。
      */
     fun connect(address: String): Boolean {
@@ -376,9 +383,12 @@ class TeleopLink {
     private fun lost(webSocket: WebSocket, why: String) {
         if (socket !== webSocket) return
         Log.w(TAG, "link lost: $why")
+        val wasConnected = status == LinkStatus.Connected   // resetLinkState 會清掉這兩個，先記下來
+        val serverStopped = serverEstop
         mainHandler.removeCallbacks(tick)  
         socket = null
         resetLinkState()                   
+        onLost(wasConnected, serverStopped)
     }
 
     

@@ -22,6 +22,7 @@ object TeleopColors {
     val stateGreen = Color(0xFF15803D)  // 就緒
     val stateBlue = Color(0xFF1D4ED8)   // 移動中
     val stateAmber = Color(0xFFB45309)  // 重置中（Figma 沒畫，照 iOS）
+    val stateDarkGrey = Color(0xFF334155) // 連線中斷（Link lost，O14）
     val stateRed = Color(0xFFB91C1C)    // 急停
 
     val emergency = Color(0xFFDC2626)     // STOP 區

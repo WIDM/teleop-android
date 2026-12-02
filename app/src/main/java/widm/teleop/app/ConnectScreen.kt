@@ -50,7 +50,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
 import widm.teleop.app.ui.theme.TeleopType
 
 /**
- * 連線頁（Figma S1d；連不上時 S1）：輸入 server 位址、Connect、Back；Practice without a robot 先不能按；最下面一樣有 STOP。
+ * 連線頁（Figma S1d；連不上時 S1；連線中斷時 S1a）：輸入 server 位址、Connect、Back；Practice without a robot 先不能按；最下面一樣有 STOP。
  * 全螢幕，不是蓋在操作畫面上的面板。數值都不縮放（S1 的 STOP 是 72 高、字 26）。
  *
  * 只負責畫和回報按了什麼；連線、存位址、什麼時候回操作畫面都由 ControlScreen 決定。
@@ -59,6 +59,7 @@ import widm.teleop.app.ui.theme.TeleopType
 fun ConnectScreen(
     address: String,
     error: Boolean,
+    connectionLost: Boolean,
     onAddressChange: (String) -> Unit,
     onConnect: () -> Unit,
     onBack: () -> Unit,
@@ -92,6 +93,19 @@ fun ConnectScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.semantics { heading() }
             )
+
+            // S1a：連線中斷（紅字）。自動跳到這一頁時 TalkBack 會主動唸出來
+            if (connectionLost) {
+                Text(
+                    "Connection lost. The arm stopped. Connect again to continue.",
+                    style = TeleopType.plain,
+                    color = TeleopColors.emergency,
+                    fontSize = TeleopType.connectNotice,
+                    lineHeight = TeleopType.connectNoticeLine,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+            }
 
             // 白色卡片：Server address、位址欄、Connect／Back
             Column(
@@ -241,11 +255,23 @@ internal fun PageButton(
 @Preview(widthDp = 412, heightDp = 879)
 @Composable
 private fun ConnectScreenPreview() {
-    ConnectScreen(address = "", error = false, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+    ConnectScreen(address = "", error = false, connectionLost = false, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
 }
 
 @Preview(widthDp = 412, heightDp = 879)
 @Composable
 private fun ConnectFailedPreview() {
-    ConnectScreen(address = "192.168.0.10:8765", error = true, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+    ConnectScreen(
+        address = "192.168.0.10:8765", error = true, connectionLost = false,
+        onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
+    )
+}
+
+@Preview(widthDp = 412, heightDp = 879)
+@Composable
+private fun ConnectLostPreview() {
+    ConnectScreen(
+        address = "192.168.0.10:8765", error = false, connectionLost = true,
+        onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
+    )
 }

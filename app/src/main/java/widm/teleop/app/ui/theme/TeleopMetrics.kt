@@ -139,6 +139,8 @@ object TeleopType {
     val connectTitle = 28.sp        // Connect（Bold）
     val connectButton = 16.sp       // 按鈕（Medium）、位址（等寬）
     val fieldLabel = 14.sp          // Server address（Regular）
+    val connectNotice = 15.sp       // S1a 的 Connection lost…（Medium）
+    val connectNoticeLine = 18.sp
 
     // 頂部列的字用這個當底：不要 Material bodyLarge 的行高 24 和字距 0.5，行高交給字型自己決定（約 1.2 倍）
     val plain = TextStyle(letterSpacing = 0.sp)
