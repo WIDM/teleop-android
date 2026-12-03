@@ -16,15 +16,16 @@ import androidx.core.view.WindowCompat
 fun LightSystemBars(statusBar: Boolean, navigationBar: Boolean) {
     val view = LocalView.current
     DisposableEffect(view, statusBar, navigationBar) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        val oldStatus = controller?.isAppearanceLightStatusBars
-        val oldNavigation = controller?.isAppearanceLightNavigationBars
-        if (statusBar) controller?.isAppearanceLightStatusBars = true
-        if (navigationBar) controller?.isAppearanceLightNavigationBars = true
+        // 找不到 Activity（例如 Android Studio 的預覽）就什麼都不做
+        val window = view.context.findActivity()?.window ?: return@DisposableEffect onDispose {}
+        val controller = WindowCompat.getInsetsController(window, view)
+        val oldStatus = controller.isAppearanceLightStatusBars
+        val oldNavigation = controller.isAppearanceLightNavigationBars
+        if (statusBar) controller.isAppearanceLightStatusBars = true
+        if (navigationBar) controller.isAppearanceLightNavigationBars = true
         onDispose {
-            if (oldStatus != null) controller.isAppearanceLightStatusBars = oldStatus
-            if (oldNavigation != null) controller.isAppearanceLightNavigationBars = oldNavigation
+            controller.isAppearanceLightStatusBars = oldStatus
+            controller.isAppearanceLightNavigationBars = oldNavigation
         }
     }
 }
