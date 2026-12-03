@@ -18,6 +18,7 @@ import org.json.JSONObject
 
 // Emulator: 10.0.2.2 is the computer running the emulator.
 // 8766 is the S4 server, reached through an SSH tunnel on that computer.
+// 模擬器連電腦上的假 server 用的位址。A-25 起不再拿來自動連，只剩 Connection 面板的位址欄顯示它
 const val DEFAULT_SERVER_URL = "ws://10.0.2.2:8766"
 private const val TAG = "TeleopLink"
 private const val TICK_MS = 500L              // send `test` twice a second
@@ -26,7 +27,6 @@ private const val SILENCE_TIMEOUT_MS = 3_000L // 3 s of silence = link lost
 private const val KEEPALIVE_MS = 133L         // server ends a hold 750 ms after the last keepalive
 private const val RESET_RETRY_MS = 300L       // one retry after `busy`
 private const val RESET_TIMEOUT_MS = 10_000L  // give up waiting for the reset's answer
-private const val RESET_FAILED_SHOW_MS = 3_000L // how long the top bar says "Not reset"
 
 enum class LinkStatus { Disconnected, Connecting, Connected }
 
@@ -40,6 +40,8 @@ fun gripperKeyOf(action: String) = "gripper-$action"
 class TeleopLink {
     var status by mutableStateOf(LinkStatus.Disconnected)
         private set
+    var address by mutableStateOf("")   // host:port of the last connect(), without ws:// (shown while connecting)
+        private set
     var latencyMs by mutableStateOf<Long?>(null)   // last round trip of `test`
         private set
     var stateAgeMs by mutableStateOf<Long?>(null)  // time since the last `state`
@@ -52,8 +54,6 @@ class TeleopLink {
         private set
 
     var releasing by mutableStateOf(false)               // estop_reset sent, waiting for its ack
-        private set
-    var releaseRefused by mutableStateOf<String?>(null)  // reason of the last refused release
         private set
     private var releaseSeq = 0L
     private var onReleased: (() -> Unit)? = null
@@ -77,14 +77,13 @@ class TeleopLink {
 
     var resetting by mutableStateOf(false)   // reset_scene sent, answer not back yet
         private set
-    var resetFailed by mutableStateOf(false)  // the last reset did not happen; shown for 3 s
-        private set
 
-    private val clearResetFailed = Runnable { resetFailed = false }
     private var resetSeq = 0L
     private var resetRetried = false
+    private var onResetDone: (() -> Unit)? = null   // run once on the reset's `ok`; dropped by endReset (STOP, failure, link loss)
 
-    private val resetRetry = Runnable { if (resetting) sendReset() }
+    // 重試沒送出去（連線正在關）就直接當成沒重置，不用等 10 秒逾時
+    private val resetRetry = Runnable { if (resetting && !sendReset()) failReset("retry not sent") }
     private val resetTimeout = Runnable { if (resetting) failReset("no answer within 10 s") }
 
     private val keepalive = object : Runnable {
@@ -103,9 +102,35 @@ class TeleopLink {
         }
     }
 
-    fun connect(url: String) {
+    /**
+     * 手機是不是在急停狀態（ControlScreen 的 eStopped）。收到 welcome 時用它決定要不要先送 `estop`。
+     */
+    var isPhoneStopped: () -> Boolean = { false }
+
+    /** welcome 後先送了 estop（手機在急停）。 */
+    var onEstopSentAtWelcome: () -> Unit = {}
+
+    /** 收到一個 state 確認了這條連線上最新的 estop（[confirmsEstop]）。 */
+    var onEstopConfirmed: () -> Unit = {}
+
+    private var estopSeq: Long? = null   // 這條連線上最新一個 estop 的 seq
+
+    /**
+     * 連線真的斷掉了（server 關掉、網路錯誤、逾時）。自己關的（[close]，包括 [connect] 開頭那次）不會呼叫：
+     * close() 先把 socket 清掉，之後才到的舊回呼在 lost() 就被擋掉。
+     * wasConnected：斷之前是 Connected（否則是這次沒連上）。serverStopped：斷之前 server 回報在急停。
+     */
+    var onLost: (wasConnected: Boolean, serverStopped: Boolean) -> Unit = { _, _ -> }
+
+    /**
+     * 連到 [address]（`host:port`，可以有 `ws://`）。位址讀不懂就什麼都不做、回 false（目前的連線也不動）。
+     */
+    fun connect(address: String): Boolean {
+        val url = serverUrlOf(address) ?: return false
         close()
+        this.address = address.trim().removePrefix("ws://")
         seq = 0
+        estopSeq = null
         gotWelcome = false
         status = LinkStatus.Connecting
         connectStartedAt = SystemClock.elapsedRealtime()  
@@ -113,6 +138,7 @@ class TeleopLink {
         lastStateAt = 0L                                  
         socket = client.newWebSocket(Request.Builder().url(url).build(), Listener())
         mainHandler.postDelayed(tick, TICK_MS)            
+        return true
     }
 
     fun close() {
@@ -123,8 +149,12 @@ class TeleopLink {
         resetLinkState()
     }
 
-    fun send(type: String, payload: JSONObject = JSONObject()) {
-        val ws = socket ?: return
+    /**
+     * 送一個訊息。回 true：OkHttp 收下了（排進送出的佇列）。沒有連線，或 OkHttp 不收（連線正在關、佇列滿了），回 false。
+     * 目前只有 estop 看這個回傳值；其他訊息照舊送了就不管。
+     */
+    fun send(type: String, payload: JSONObject = JSONObject()): Boolean {
+        val ws = socket ?: return false
         seq += 1
         val msg = JSONObject()
             .put("v", 1)
@@ -132,17 +162,22 @@ class TeleopLink {
             .put("ts", System.currentTimeMillis())
             .put("seq", seq)
             .put("payload", payload)
-        ws.send(msg.toString())
-        if (type != "test" && type != "jog_keepalive") Log.d(TAG, "-> $msg")
+        val accepted = ws.send(msg.toString())
+        if (!accepted) Log.w(TAG, "not sent (the socket would not take it): $msg")
+        else if (type != "test" && type != "jog_keepalive") Log.d(TAG, "-> $msg")
+        return accepted
     }
 
-    /** Start a hold: send [startType] with [payload], keep it alive, end it later with [stop]. */
+    /**
+     * Start a hold: send [startType] with [payload], keep it alive, end it later with [stop].
+     * 開始訊息沒被收下（連線正在關）就不進入按住：按鍵不變藍、不送 keepalive。
+     */
     private fun beginHold(key: String, startType: String, payload: JSONObject, stop: String) {
         if (status != LinkStatus.Connected || holding || resetting || serverEstop) return
+        if (!send(startType, payload)) return
         holding = true
         holdKey = key
         stopType = stop
-        send(startType, payload)
         holdStartSeq = seq
         mainHandler.postDelayed(keepalive, KEEPALIVE_MS)
     }
@@ -180,20 +215,31 @@ class TeleopLink {
         if (holdKey == gripperKeyOf(action)) stopHold()
     }
 
-    /** STOP: every press sends `estop`, even when already stopped. The server ends any running hold (jog or gripper) itself. */
-    fun estop() {
+    /**
+     * STOP: every press sends `estop`, even when already stopped. The server ends any running hold (jog or gripper) itself.
+     * 回 true：OkHttp 收下了，而且這條連線已經收到 welcome。welcome 之前送的不算（server 可能還會拒絕 hello），welcome 後會再送。
+     */
+    fun estop(): Boolean {
         endRelease()
-        releaseRefused = null
         endHold()
         endReset()
-        send("estop")
+        return sendEstop() && gotWelcome
     }
 
-    /** Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok. */
+    /** 送 estop。OkHttp 收下了才記它的 seq（之後拿來確認），回 true。 */
+    private fun sendEstop(): Boolean {
+        if (!send("estop")) return false
+        estopSeq = seq
+        return true
+    }
+
+    /**
+     * Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok.
+     * 沒被收下就不進入等回覆：畫面維持急停，可以再按住一次。
+     */
     fun estopReset(onReleased: () -> Unit) {
         if (status != LinkStatus.Connected || releasing) return
-        releaseRefused = null
-        send("estop_reset")
+        if (!send("estop_reset")) return
         releaseSeq = seq
         releasing = true
         this.onReleased = onReleased
@@ -204,25 +250,32 @@ class TeleopLink {
         onReleased = null
     }
 
-    /** Top band held 2 s: put the scene back as it started. */
-    fun resetScene() {
-        if (status != LinkStatus.Connected || holding || resetting) return
-        resetFailed = false
-        mainHandler.removeCallbacks(clearResetFailed)
+    /**
+     * Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`.
+     * True if it was sent; not taken by the socket means not resetting at all.
+     */
+    fun resetScene(onDone: (() -> Unit)? = null): Boolean {
+        if (status != LinkStatus.Connected || holding || resetting) return false
+        if (!sendReset()) return false
+        onResetDone = onDone
         resetting = true
         resetRetried = false
-        sendReset()
         mainHandler.postDelayed(resetTimeout, RESET_TIMEOUT_MS)
+        return true
     }
 
-    private fun sendReset() {
-        send("reset_scene")
+    /** 送 reset_scene。被收下了才記它的 seq（回覆用它對），回 true。 */
+    private fun sendReset(): Boolean {
+        if (!send("reset_scene")) return false
         resetSeq = seq
+        return true
     }
 
     private fun onResetAck(ackStatus: String, reason: String) {
         if (ackStatus == "ok") {
+            val done = onResetDone
             endReset()
+            done?.invoke()
             return
         }
         if (reason == "busy" && !resetRetried) {
@@ -235,6 +288,7 @@ class TeleopLink {
 
     private fun endReset() {
         resetting = false
+        onResetDone = null
         mainHandler.removeCallbacks(resetRetry)
         mainHandler.removeCallbacks(resetTimeout)
     }
@@ -242,9 +296,6 @@ class TeleopLink {
     private fun failReset(why: String) {
         Log.w(TAG, "scene not reset: $why")
         endReset()
-        resetFailed = true
-        mainHandler.removeCallbacks(clearResetFailed)
-        mainHandler.postDelayed(clearResetFailed, RESET_FAILED_SHOW_MS)
     }
 
     private fun endHold() {
@@ -273,7 +324,18 @@ class TeleopLink {
         val type = msg.optString("type")
         if (type != "state" && type != "test") Log.d(TAG, "<- $msg")
         when (type) {
-            "welcome" -> gotWelcome = true
+            "welcome" -> {
+                gotWelcome = true
+                // 急停中連上：welcome 後第一件事送 estop（PROTOCOL）。之後 server 的 state 會回 estop: true
+                firstMessagesAfterWelcome(isPhoneStopped()).forEach { type ->
+                    if (type == "estop") {
+                        // 沒收下就不算送出：STOP 維持「沒送到」，畫面照舊顯示連線狀態
+                        if (sendEstop()) onEstopSentAtWelcome()
+                    } else {
+                        send(type)
+                    }
+                }
+            }
             "state" -> {
                 lastStateAt = lastHeardAt
                 val estop = msg.optJSONObject("payload")?.optBoolean("estop") ?: false
@@ -282,6 +344,7 @@ class TeleopLink {
                     if (holding) endHold()   // the server ends the hold itself (final ack `rejected estop`); stop keepalives now
                 }
                 serverEstop = estop
+                if (confirmsEstop(estop, msg.optLong("seq", -1L), estopSeq)) onEstopConfirmed()
                 if (gotWelcome) status = LinkStatus.Connected
             }
             // the echo carries our own send time
@@ -301,8 +364,6 @@ class TeleopLink {
                     if (ackStatus == "ok" || reason == "estop_not_active") {
                         serverEstop = false
                         done?.invoke()
-                    } else {
-                        releaseRefused = reason
                     }
                 }
             }
@@ -353,9 +414,12 @@ class TeleopLink {
     private fun lost(webSocket: WebSocket, why: String) {
         if (socket !== webSocket) return
         Log.w(TAG, "link lost: $why")
+        val wasConnected = status == LinkStatus.Connected   // resetLinkState 會清掉這兩個，先記下來
+        val serverStopped = serverEstop
         mainHandler.removeCallbacks(tick)  
         socket = null
         resetLinkState()                   
+        onLost(wasConnected, serverStopped)
     }
 
     
@@ -367,6 +431,5 @@ class TeleopLink {
         latencyMs = null
         stateAgeMs = null
         serverEstop = false
-        releaseRefused = null
     }
 }
