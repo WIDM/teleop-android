@@ -45,7 +45,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
 import widm.teleop.app.ui.theme.TeleopType
 
 /**
- * 設定頁（Figma S6、S6b、S6c）：目前有 Control → Mode 和 Server。所有 build 都從齒輪打開。
+ * 設定頁（Figma S6、S6b、S6c）：目前有 Control（Mode、Hand）和 Server。所有 build 都從齒輪打開。
  * 蓋在頂部列＋操作區上面；間隙和 STOP 不在這裡面，照常可以按。數值都不縮放（S6 沒有乘 scale）。
  * 急停時（[stopped]）最上面有紅色提示，因為這一頁會蓋住操作畫面的 STOPPED。
  *
@@ -55,6 +55,8 @@ import widm.teleop.app.ui.theme.TeleopType
 fun SettingsPanel(
     mode: ControlMode,
     onSelect: (ControlMode) -> Unit,
+    hand: Hand,
+    onHand: (Hand) -> Unit,
     stopped: Boolean,
     address: String,
     onAddressChange: (String) -> Unit,
@@ -64,6 +66,8 @@ fun SettingsPanel(
     modifier: Modifier = Modifier
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
+    // 淺色的頁面：狀態列和導覽列的圖示改成深色，離開這一頁時恢復
+    LightSystemBars(statusBar = true, navigationBar = true)
     Column(
         modifier
             .background(TeleopColors.settingsBg)
@@ -134,6 +138,8 @@ fun SettingsPanel(
                     Separator()
                     ModeRow("Buttons", selected = mode == ControlMode.Buttons) { onSelect(ControlMode.Buttons) }
                 }
+                Separator()
+                HandRow(hand, onHand)
             }
 
             // Server（S6b）：位址欄、Connect、Disconnect。連上和沒連上長得一樣；連不上也不顯示錯誤（iOS）
@@ -262,6 +268,63 @@ private fun ModeRow(label: String, selected: Boolean, enabled: Boolean = true, o
     }
 }
 
+// Hand（S6）：上面一行字，下面 Right／Left 分段控制；兩半是一組單選鈕，點已選的那邊不做事
+@Composable
+private fun HandRow(hand: Hand, onHand: (Hand) -> Unit) {
+    Column(
+        Modifier
+            .fillMaxWidth()
+            .padding(
+                start = TeleopMetrics.settingsRowPadding,
+                end = TeleopMetrics.settingsRowPadding,
+                top = TeleopMetrics.settingsHandTop,
+                bottom = TeleopMetrics.settingsHandBottom
+            ),
+        verticalArrangement = Arrangement.spacedBy(TeleopMetrics.settingsHandGap)
+    ) {
+        SettingsText("Hand")
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(TeleopMetrics.settingsSegmentHeight)
+                .clip(RoundedCornerShape(TeleopMetrics.settingsSegmentCorner))
+                .background(TeleopColors.settingsSegmentTrack)
+                .selectableGroup()
+        ) {
+            for ((choice, label) in listOf(Hand.Right to "Right", Hand.Left to "Left")) {
+                val selected = choice == hand
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { if (!selected) onHand(choice) }
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (selected) {
+                        Box(
+                            Modifier
+                                .matchParentSize()
+                                .padding(TeleopMetrics.settingsSegmentInset)
+                                .background(Color.White, RoundedCornerShape(TeleopMetrics.settingsSegmentChosenCorner))
+                        )
+                    }
+                    Text(
+                        label,
+                        style = TeleopType.plain,
+                        color = TeleopColors.band,
+                        fontSize = TeleopType.settingsSegment,
+                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal
+                    )
+                }
+            }
+        }
+    }
+}
+
 // 分隔線：1 高、左右各縮 20
 @Composable
 private fun Separator() {
@@ -283,7 +346,7 @@ private fun SettingsText(text: String, modifier: Modifier = Modifier, color: Col
 @Composable
 private fun SettingsPanelPreview() {
     SettingsPanel(
-        mode = ControlMode.Buttons, onSelect = {}, stopped = false, address = "192.168.0.10:8765",
+        mode = ControlMode.Buttons, onSelect = {}, hand = Hand.Right, onHand = {}, stopped = false, address = "192.168.0.10:8765",
         onAddressChange = {}, onConnect = {}, onDisconnect = {}, onDone = {}, modifier = Modifier.fillMaxSize()
     )
 }
@@ -292,7 +355,7 @@ private fun SettingsPanelPreview() {
 @Composable
 private fun SettingsStoppedPreview() {
     SettingsPanel(
-        mode = ControlMode.Buttons, onSelect = {}, stopped = true, address = "",
+        mode = ControlMode.Buttons, onSelect = {}, hand = Hand.Left, onHand = {}, stopped = true, address = "",
         onAddressChange = {}, onConnect = {}, onDisconnect = {}, onDone = {}, modifier = Modifier.fillMaxSize()
     )
 }

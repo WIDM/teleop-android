@@ -126,4 +126,25 @@ class ButtonPadLayoutTest {
         assertEquals("Not connected", ready(ControlMode.Camera).word)
         assertEquals(listOf("Tap here to choose a server"), ready(ControlMode.Camera).details)
     }
+
+    /** 左手版（Figma O17b）：只有 Open／Close 對調，十字鍵、Up/Down、軌道、小標籤都跟右手版一樣（iOS nearSideIsRight）。 */
+    @Test
+    fun leftHandSwapsOnlyOpenAndClose() {
+        for ((w, h) in listOf(412f to 595.3661499023438f, 412f to 438.32952880859375f, 380f to 520f)) {
+            val right = buttonPadLayout(w, h, Hand.Right)
+            val left = buttonPadLayout(w, h, Hand.Left)
+            assertEquals(right.key(PadKey.Open), left.key(PadKey.Close))
+            assertEquals(right.key(PadKey.Close), left.key(PadKey.Open))
+            for (k in PadKey.entries.filter { it != PadKey.Open && it != PadKey.Close }) {
+                assertEquals("$k at $w × $h", right.key(k), left.key(k))
+            }
+            assertEquals(right.speedSwitch, left.speedSwitch)
+            assertEquals(right.speedLabelCell, left.speedLabelCell)
+        }
+        // O17b（320:548）：Open x 214、Close x 16，y 289.16
+        val o17b = buttonPadLayout(412f, 438.32952880859375f, Hand.Left)
+        assertRect("Open (left hand)", o17b.key(PadKey.Open), 214.0, 289.1647644042969, 182.0, 72.0)
+        assertRect("Close (left hand)", o17b.key(PadKey.Close), 16.0, 289.1647644042969, 182.0, 72.0)
+        assertEquals(Hand.Right, Hand.entries.first())   // 預設參數是右手
+    }
 }

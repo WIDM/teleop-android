@@ -85,6 +85,13 @@ object TeleopMetrics {
     val settingsButtonsPadding = 15.33.dp  // Connect／Disconnect 的上下內距
     val stoppedBandPadding = 8.dp          // 急停紅色提示：狀態列下面、最下面
     val stoppedBandGap = 2.dp              // STOPPED 和說明之間
+    val settingsHandTop = 15.33.dp         // Hand 那一列：上內距
+    val settingsHandBottom = 12.67.dp      // 下內距
+    val settingsHandGap = 6.dp             // Hand → 分段控制
+    val settingsSegmentHeight = 32.dp      // 分段控制
+    val settingsSegmentCorner = 16.dp
+    val settingsSegmentInset = 2.dp        // 選中那塊離邊
+    val settingsSegmentChosenCorner = 14.dp
 
     // 連線頁（Figma S1d）：都不縮放
     val connectTop = 12.dp         // 狀態列 → 標題
@@ -129,6 +136,7 @@ object TeleopType {
     val settingsTitle = 20.sp       // Settings（Bold）
     val settingsDone = 16.sp        // Done（Regular）
     val settingsRow = 17.sp         // 列的字（Regular）、區段標題 Control、Server（Medium）
+    val settingsSegment = 13.sp     // Right／Left（選中 Medium，沒選 Regular）
     val stoppedWord = 20.sp         // 急停紅色提示的 STOPPED（Black）
     val stoppedLine = 15.sp         // 急停紅色提示的說明（Medium）
     val stoppedLineHeight = 18.sp

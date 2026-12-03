@@ -7,7 +7,7 @@ import org.junit.Test
 class ServerAddressStoreTest {
 
     /** 記憶體裡的 SharedPreferences 替身。 */
-    private class MemoryPrefs(var value: String? = null) : AddressPrefs {
+    private class MemoryPrefs(var value: String? = null) : StringPref {
         override fun read() = value
         override fun write(value: String) { this.value = value }
     }
@@ -49,5 +49,18 @@ class ServerAddressStoreTest {
         assertEquals("10.0.2.2:8766", autoConnectAddress("10.0.2.2:8766", userDisconnected = false))
         assertNull(autoConnectAddress("10.0.2.2:8766", userDisconnected = true))
         assertNull(autoConnectAddress("", userDisconnected = false))   // F5
+    }
+
+    @Test
+    fun handIsRightUntilLeftIsSaved() {
+        val prefs = MemoryPrefs()
+        val store = HandStore(prefs)
+        assertEquals(Hand.Right, store.load())
+        store.save(Hand.Left)
+        assertEquals("left", prefs.value)                  // 跟 iOS 存的值一樣
+        assertEquals(Hand.Left, HandStore(prefs).load())   // 下次打開還在
+        store.save(Hand.Right)
+        assertEquals("right", prefs.value)
+        assertEquals(Hand.Right, HandStore(MemoryPrefs("sideways")).load())
     }
 }

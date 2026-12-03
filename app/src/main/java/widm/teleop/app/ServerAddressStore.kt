@@ -8,32 +8,45 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * 連線頁的 server 位址：存在手機上，下次打開 App 還在，而且一打開就用它連（iOS 存在 UserDefaults 的 serverAddress）。
  * 存的是使用者打的樣子（例如 `10.0.2.2:8766`），沒有 `ws://`。
  */
-class ServerAddressStore(private val prefs: AddressPrefs) {
+class ServerAddressStore(private val prefs: StringPref) {
     /** 沒存過就是空字串（連線頁顯示灰色提示 192.168.0.10:8765，App 打開時不自動連）。 */
     fun load(): String = prefs.read() ?: ""
 
     fun save(address: String) = prefs.write(address.trim())
 
     companion object {
-        private const val FILE = "teleop"
-
         fun forContext(context: Context): ServerAddressStore =
-            ServerAddressStore(SharedPrefsAddress(context.getSharedPreferences(FILE, Context.MODE_PRIVATE)))
+            ServerAddressStore(SharedPrefsString.of(context, "serverAddress"))   // 跟 iOS UserDefaults 的 key 同名
+    }
+}
+
+/** 設定頁的左右手：存在手機上，下次打開還在（iOS 存在 UserDefaults 的 hand，值是 "left"／"right"）。 */
+class HandStore(private val prefs: StringPref) {
+    /** 沒存過、或存了看不懂的值，都是右手（iOS 一樣）。 */
+    fun load(): Hand = if (prefs.read() == "left") Hand.Left else Hand.Right
+
+    fun save(hand: Hand) = prefs.write(if (hand == Hand.Left) "left" else "right")
+
+    companion object {
+        fun forContext(context: Context): HandStore = HandStore(SharedPrefsString.of(context, "hand"))
     }
 }
 
 /** 一個字串的存取。真的 App 用 SharedPreferences，單元測試用記憶體裡的。 */
-interface AddressPrefs {
+interface StringPref {
     fun read(): String?
     fun write(value: String)
 }
 
-private class SharedPrefsAddress(private val prefs: SharedPreferences) : AddressPrefs {
-    override fun read(): String? = prefs.getString(KEY, null)
-    override fun write(value: String) = prefs.edit().putString(KEY, value).apply()
+private class SharedPrefsString(private val prefs: SharedPreferences, private val key: String) : StringPref {
+    override fun read(): String? = prefs.getString(key, null)
+    override fun write(value: String) = prefs.edit().putString(key, value).apply()
 
-    private companion object {
-        const val KEY = "serverAddress"   // 跟 iOS UserDefaults 的 key 同名
+    companion object {
+        private const val FILE = "teleop"
+
+        fun of(context: Context, key: String) =
+            SharedPrefsString(context.getSharedPreferences(FILE, Context.MODE_PRIVATE), key)
     }
 }
 

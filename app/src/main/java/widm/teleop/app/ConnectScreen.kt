@@ -61,6 +61,7 @@ fun ConnectScreen(
     error: Boolean,
     connectionLost: Boolean,
     blockedNote: String?,
+    practiceDimmed: Boolean,
     onAddressChange: (String) -> Unit,
     onConnect: () -> Unit,
     onBack: () -> Unit,
@@ -70,6 +71,9 @@ fun ConnectScreen(
     // 按 Connect（或鍵盤的 Go）時順手收起鍵盤，才看得到結果
     val keyboard = LocalSoftwareKeyboardController.current
     val connect = { keyboard?.hide(); onConnect() }
+
+    // 淺色的頁面：狀態列和導覽列的圖示改成深色，離開這一頁時恢復
+    LightSystemBars(statusBar = true, navigationBar = true)
 
     // 鍵盤出來時整頁往上縮，STOP 跟著留在鍵盤上面，一直按得到
     Column(modifier.fillMaxSize().background(TeleopColors.settingsBg).imePadding()) {
@@ -152,9 +156,10 @@ fun ConnectScreen(
                 }
             }
 
-            // 練習模式還沒做：照 Figma 放著，但不能按（S1c：紫色，整顆 40%；TalkBack 唸成停用）
+            // 練習模式還沒做：樣子照 S1d（紫色），但不能按，TalkBack 唸成停用；急停時整顆 40%（S1c，iOS 急停時都這樣）
             PageButton(
-                "Practice without a robot", onClick = {}, enabled = false, modifier = Modifier.fillMaxWidth(),
+                "Practice without a robot", onClick = {}, enabled = false, dimmed = practiceDimmed,
+                modifier = Modifier.fillMaxWidth(),
                 fill = Color.White, textColor = TeleopColors.practice, border = TeleopColors.practiceBorder
             )
             // S1c：急停時說明為什麼不能按
@@ -230,7 +235,7 @@ internal fun AddressTextField(
     )
 }
 
-// 連線頁和設定頁的按鈕：高 48、圓角 12、字 Medium 16 置中；border 不是 null 就畫 1.5 的內框；不能按時整顆 40%
+// 連線頁和設定頁的按鈕：高 48、圓角 12、字 Medium 16 置中；border 不是 null 就畫 1.5 的內框；dimmed 時整顆 40%（預設跟著不能按）
 @Composable
 internal fun PageButton(
     label: String,
@@ -239,13 +244,14 @@ internal fun PageButton(
     fill: Color,
     textColor: Color,
     border: Color? = null,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    dimmed: Boolean = !enabled
 ) {
     val shape = RoundedCornerShape(TeleopMetrics.corner)
     Box(
         modifier
             .height(TeleopMetrics.fieldHeight)
-            .alpha(if (enabled) 1f else TeleopColors.disabledAlpha)
+            .alpha(if (dimmed) TeleopColors.disabledAlpha else 1f)
             .clip(shape)
             .background(fill)
             .then(if (border != null) Modifier.border(TeleopMetrics.keyBorder, border, shape) else Modifier)
@@ -266,7 +272,7 @@ internal fun PageButton(
 @Preview(widthDp = 412, heightDp = 879)
 @Composable
 private fun ConnectScreenPreview() {
-    ConnectScreen(address = "", error = false, connectionLost = false, blockedNote = null, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
+    ConnectScreen(address = "", error = false, connectionLost = false, blockedNote = null, practiceDimmed = false, onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {})
 }
 
 @Preview(widthDp = 412, heightDp = 879)
@@ -274,7 +280,7 @@ private fun ConnectScreenPreview() {
 private fun ConnectFailedPreview() {
     ConnectScreen(
         address = "192.168.0.10:8765", error = true, connectionLost = false,
-        blockedNote = practiceBlockedNote(eStopped = true, StopDelivery(PressedStop.Owed)),
+        blockedNote = practiceBlockedNote(eStopped = true, StopDelivery(PressedStop.Owed)), practiceDimmed = true,
         onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
     )
 }
@@ -283,7 +289,7 @@ private fun ConnectFailedPreview() {
 @Composable
 private fun ConnectLostPreview() {
     ConnectScreen(
-        address = "192.168.0.10:8765", error = false, connectionLost = true, blockedNote = null,
+        address = "192.168.0.10:8765", error = false, connectionLost = true, blockedNote = null, practiceDimmed = false,
         onAddressChange = {}, onConnect = {}, onBack = {}, onStop = {}
     )
 }

@@ -10,7 +10,7 @@ import widm.teleop.app.ui.theme.TeleopMetrics
  *
  * - 放得下時用原尺寸（88、96×128、72），整組垂直置中；不會放大。
  * - 放不下時整組一起縮小，但每顆鍵不小於 60。
- * - 右手版：Open 在左、Close 在右。
+ * - 右手版：Open 在左、Close 在右；左手版只有這兩顆對調，十字鍵和 Up/Down 不動（iOS nearSideIsRight，Figma O17b）。
  */
 
 /** 一個矩形，單位 dp，原點在按鍵區左上角。 */
@@ -20,6 +20,9 @@ data class PadRect(val x: Float, val y: Float, val width: Float, val height: Flo
     val centerX: Float get() = x + width / 2
     val centerY: Float get() = y + height / 2
 }
+
+/** 拿手機的手（設定頁的 Hand）。名字照 iOS。 */
+enum class Hand { Right, Left }
 
 enum class PadKey { Forward, Back, Left, Right, Up, Down, Open, Close }
 
@@ -60,7 +63,7 @@ fun buttonPadScale(width: Float, height: Float): Float {
     return maxOf(0f, minOf(scale, byWidth))
 }
 
-fun buttonPadLayout(width: Float, height: Float): PadLayout {
+fun buttonPadLayout(width: Float, height: Float, hand: Hand = Hand.Right): PadLayout {
     val s = buttonPadScale(width, height)
     val cell = maxOf(minTarget, crossCell * s)
     val liftW = maxOf(minTarget, liftWidth * s)
@@ -96,8 +99,9 @@ fun buttonPadLayout(width: Float, height: Float): PadLayout {
             PadKey.Back to cross(1, 2),
             PadKey.Up to PadRect(liftX, liftY, liftW, liftH),
             PadKey.Down to PadRect(liftX, liftY + liftH + gap, liftW, liftH),
-            PadKey.Open to leftGripper,
-            PadKey.Close to rightGripper
+            // Close 是靠近拿手機那隻手的那一顆
+            PadKey.Open to if (hand == Hand.Right) leftGripper else rightGripper,
+            PadKey.Close to if (hand == Hand.Right) rightGripper else leftGripper
         ),
         speedLabelCell = cross(1, 1),
         speedSwitch = PadRect(margin, speedY, speedW, speedHeight),

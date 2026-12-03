@@ -105,6 +105,9 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     val view = LocalView.current
     val context = LocalContext.current
     val addressStore = remember { ServerAddressStore.forContext(context) }
+    val handStore = remember { HandStore.forContext(context) }
+    // 拿手機的手（設定頁的 Hand）：存在手機上，下次打開還在
+    var hand by remember { mutableStateOf(handStore.load()) }
 
     // 剛變成「還沒送到」就讓 TalkBack 唸一次（畫面不顯示這句，H1）
     fun updateDelivery(next: StopDelivery) {
@@ -278,6 +281,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                 error = attempt.error,
                 connectionLost = loss.connectionLost,
                 blockedNote = practiceBlockedNote(eStopped, delivery),
+                practiceDimmed = eStopped,
                 onAddressChange = { addressText = it },   // 改字不清錯誤（iOS 一樣）
                 onConnect = {
                     val accepted = link.connect(addressText)
@@ -360,7 +364,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                             .fillMaxWidth(),
                                         // 點了會切換顯示，但送出的速度不變（見上面 speed 的註解）
                                         speed = speed,
-                                        onSpeed = { speed = it }
+                                        onSpeed = { speed = it },
+                                        hand = hand
                                     )
                                 }
                                 // Camera 模式（O1／O2／O3b／O13 的手機模式版面）：只有狀態文字，示意圖的位置先空著。
@@ -370,6 +375,8 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                                     details = screen.details,
                                     tapLabel = stateTapLabel,
                                     onTap = onStateTap,
+                                    // Thumb + turn…：急停時不顯示（iOS；STOP 還沒送到時畫面不是 STOPPED，所以照樣顯示）
+                                    hint = !stoppedShown,
                                     scale = scale
                                 )
                             }
@@ -407,6 +414,11 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                         SettingsPanel(
                             mode = mode,
                             onSelect = { mode = it },
+                            hand = hand,
+                            onHand = {
+                                hand = it
+                                handStore.save(it)
+                            },
                             stopped = stoppedShown,
                             address = addressText,
                             onAddressChange = { addressText = it },
@@ -530,13 +542,14 @@ fun StateStrip(
 
 // Camera 模式（手機模式）的操作區，照 iOS PhoneSurface：上下內距 10 × s、左右 16、間距 8 × s。
 // 狀態文字用大的字級（44／20）；下面本來是示意圖和讀數，之後另開票，現在空著（跟 iOS 沒有手臂資料時一樣）。
-// 不顯示 Thumb + turn… 那行：Android 沒有手機移動控制
+// 最下面是 Thumb + turn… 提示（O1／O2／O3b）。只是文字，手機移動控制之後才做
 @Composable
 fun PhoneSurface(
     word: String,
     details: List<String>,
     tapLabel: String?,
     onTap: (() -> Unit)?,
+    hint: Boolean,
     scale: Float,
     modifier: Modifier = Modifier
 ) {
@@ -555,6 +568,17 @@ fun PhoneSurface(
             detailSize = TeleopType.stateDetail.scaledSp(scale, min = TeleopType.stateDetailMin)
         )
         Spacer(Modifier.weight(1f))   // 示意圖的位置
+        if (hint) {
+            Text(
+                "Thumb + turn: wrist · Slide up: open",
+                style = TeleopType.plain,
+                color = TeleopColors.surfaceHint,
+                fontSize = TeleopType.hint.scaledSp(scale, min = TeleopType.hintMin),
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 
@@ -918,7 +942,8 @@ fun ButtonPad(
     onGripperRelease: (action: String) -> Unit,
     modifier: Modifier = Modifier,
     speed: ButtonSpeed = ButtonSpeed.Fine,
-    onSpeed: ((ButtonSpeed) -> Unit)? = null
+    onSpeed: ((ButtonSpeed) -> Unit)? = null,
+    hand: Hand = Hand.Right
 ) {
     // 一顆方向鍵：axis/dir 決定按下送什麼，也決定什麼時候變藍
     @Composable
@@ -934,7 +959,7 @@ fun ButtonPad(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val layout = buttonPadLayout(maxWidth.value, maxHeight.value)
+        val layout = buttonPadLayout(maxWidth.value, maxHeight.value, hand)
         // 把一個算好的矩形變成「移到 (x, y)、大小 w × h」
         fun at(r: PadRect) = Modifier.offset(r.x.dp, r.y.dp).size(r.width.dp, r.height.dp)
 
@@ -944,7 +969,7 @@ fun ButtonPad(
         Jog("Back", TeleopIcons.ArrowDown, "y", 1, at(layout.key(PadKey.Back)))
         Jog("Up", TeleopIcons.ArrowUpToLine, "z", 1, at(layout.key(PadKey.Up)))
         Jog("Down", TeleopIcons.ArrowDownToLine, "z", -1, at(layout.key(PadKey.Down)))
-        // 夾爪按住才動；右手版 Open 在左、Close 在右
+        // 夾爪按住才動；右手版 Open 在左、Close 在右，左手版對調（位置由 buttonPadLayout 決定）
         JogButton(
             "Open", TeleopIcons.ArrowLeftAndRight,
             active = holdKey == gripperKeyOf("open"),

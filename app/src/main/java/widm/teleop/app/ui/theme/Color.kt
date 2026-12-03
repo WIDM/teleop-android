@@ -35,6 +35,7 @@ object TeleopColors {
     // 帶透明度的
     val keyBorder = band.copy(alpha = 0.4f)            // 沒按下的鍵的框
     val speedLabelBg = Color.White.copy(alpha = 0.85f) // 十字中間的 Coarse 小標籤
+    val surfaceHint = Color.White.copy(alpha = 0.7f)   // Camera 模式的 Thumb + turn… 提示（O1／O2／O3b）
     val releaseBorder = textSecondary.copy(alpha = 0.25f)  // Release, keep scene 的框（O17b）
     val releaseProgress = statusAmber.copy(alpha = 0.35f)  // Release 按住時從左往右填的那層（iOS）
 
@@ -43,6 +44,7 @@ object TeleopColors {
     val settingsForm = Color(0xFFF2F2F7)       // 表單區
     val settingsSeparator = Color(0xFFE8E8E8)  // 列之間的線
     val settingsCheck = Color(0xFF0088FF)      // 選中的打勾
+    val settingsSegmentTrack = Color(0xFFEEEEEF)   // Hand 的分段控制底（S6）
     val settingsDisabled = band.copy(alpha = 0.4f)  // 不能選的列（S6c 的 Start practice）
 
     // 連線頁（Figma S1d／S1／S1a）
