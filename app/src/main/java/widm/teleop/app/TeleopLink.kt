@@ -148,8 +148,12 @@ class TeleopLink {
         resetLinkState()
     }
 
-    fun send(type: String, payload: JSONObject = JSONObject()) {
-        val ws = socket ?: return
+    /**
+     * 送一個訊息。回 true：OkHttp 收下了（排進送出的佇列）。沒有連線，或 OkHttp 不收（連線正在關、佇列滿了），回 false。
+     * 目前只有 estop 看這個回傳值；其他訊息照舊送了就不管。
+     */
+    fun send(type: String, payload: JSONObject = JSONObject()): Boolean {
+        val ws = socket ?: return false
         seq += 1
         val msg = JSONObject()
             .put("v", 1)
@@ -157,8 +161,10 @@ class TeleopLink {
             .put("ts", System.currentTimeMillis())
             .put("seq", seq)
             .put("payload", payload)
-        ws.send(msg.toString())
-        if (type != "test" && type != "jog_keepalive") Log.d(TAG, "-> $msg")
+        val accepted = ws.send(msg.toString())
+        if (!accepted) Log.w(TAG, "not sent (the socket would not take it): $msg")
+        else if (type != "test" && type != "jog_keepalive") Log.d(TAG, "-> $msg")
+        return accepted
     }
 
     /** Start a hold: send [startType] with [payload], keep it alive, end it later with [stop]. */
@@ -207,20 +213,20 @@ class TeleopLink {
 
     /**
      * STOP: every press sends `estop`, even when already stopped. The server ends any running hold (jog or gripper) itself.
-     * 回 true：送到一條已經收到 welcome 的連線。welcome 之前送的不算（server 可能還會拒絕 hello），welcome 後會再送。
+     * 回 true：OkHttp 收下了，而且這條連線已經收到 welcome。welcome 之前送的不算（server 可能還會拒絕 hello），welcome 後會再送。
      */
     fun estop(): Boolean {
         endRelease()
         endHold()
         endReset()
-        sendEstop()
-        return socket != null && gotWelcome
+        return sendEstop() && gotWelcome
     }
 
-    private fun sendEstop() {
-        if (socket == null) return
-        send("estop")
+    /** 送 estop。OkHttp 收下了才記它的 seq（之後拿來確認），回 true。 */
+    private fun sendEstop(): Boolean {
+        if (!send("estop")) return false
         estopSeq = seq
+        return true
     }
 
     /** Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok. */
@@ -311,8 +317,8 @@ class TeleopLink {
                 // 急停中連上：welcome 後第一件事送 estop（PROTOCOL）。之後 server 的 state 會回 estop: true
                 firstMessagesAfterWelcome(isPhoneStopped()).forEach { type ->
                     if (type == "estop") {
-                        sendEstop()
-                        onEstopSentAtWelcome()
+                        // 沒收下就不算送出：STOP 維持「沒送到」，畫面照舊顯示連線狀態
+                        if (sendEstop()) onEstopSentAtWelcome()
                     } else {
                         send(type)
                     }
