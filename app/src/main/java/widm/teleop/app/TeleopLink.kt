@@ -82,7 +82,8 @@ class TeleopLink {
     private var resetRetried = false
     private var onResetDone: (() -> Unit)? = null   // run once on the reset's `ok`; dropped by endReset (STOP, failure, link loss)
 
-    private val resetRetry = Runnable { if (resetting) sendReset() }
+    // 重試沒送出去（連線正在關）就直接當成沒重置，不用等 10 秒逾時
+    private val resetRetry = Runnable { if (resetting && !sendReset()) failReset("retry not sent") }
     private val resetTimeout = Runnable { if (resetting) failReset("no answer within 10 s") }
 
     private val keepalive = object : Runnable {
@@ -167,13 +168,16 @@ class TeleopLink {
         return accepted
     }
 
-    /** Start a hold: send [startType] with [payload], keep it alive, end it later with [stop]. */
+    /**
+     * Start a hold: send [startType] with [payload], keep it alive, end it later with [stop].
+     * 開始訊息沒被收下（連線正在關）就不進入按住：按鍵不變藍、不送 keepalive。
+     */
     private fun beginHold(key: String, startType: String, payload: JSONObject, stop: String) {
         if (status != LinkStatus.Connected || holding || resetting || serverEstop) return
+        if (!send(startType, payload)) return
         holding = true
         holdKey = key
         stopType = stop
-        send(startType, payload)
         holdStartSeq = seq
         mainHandler.postDelayed(keepalive, KEEPALIVE_MS)
     }
@@ -229,10 +233,13 @@ class TeleopLink {
         return true
     }
 
-    /** Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok. */
+    /**
+     * Hold-to-release finished: ask the server to release the stop. The screen unlocks only when the server says ok.
+     * 沒被收下就不進入等回覆：畫面維持急停，可以再按住一次。
+     */
     fun estopReset(onReleased: () -> Unit) {
         if (status != LinkStatus.Connected || releasing) return
-        send("estop_reset")
+        if (!send("estop_reset")) return
         releaseSeq = seq
         releasing = true
         this.onReleased = onReleased
@@ -243,20 +250,25 @@ class TeleopLink {
         onReleased = null
     }
 
-    /** Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`. True if it was sent. */
+    /**
+     * Top band held 2 s: put the scene back as it started. [onDone] runs only if the answer is `ok`.
+     * True if it was sent; not taken by the socket means not resetting at all.
+     */
     fun resetScene(onDone: (() -> Unit)? = null): Boolean {
         if (status != LinkStatus.Connected || holding || resetting) return false
+        if (!sendReset()) return false
         onResetDone = onDone
         resetting = true
         resetRetried = false
-        sendReset()
         mainHandler.postDelayed(resetTimeout, RESET_TIMEOUT_MS)
         return true
     }
 
-    private fun sendReset() {
-        send("reset_scene")
+    /** 送 reset_scene。被收下了才記它的 seq（回覆用它對），回 true。 */
+    private fun sendReset(): Boolean {
+        if (!send("reset_scene")) return false
         resetSeq = seq
+        return true
     }
 
     private fun onResetAck(ackStatus: String, reason: String) {
