@@ -172,6 +172,13 @@ fun ControlScreen(modifier: Modifier = Modifier) {
     }
     BackHandler(enabled = showConnect) { backFromConnect() }
 
+    // 設定頁的 Done 和系統返回手勢：關掉設定頁，回操作畫面（不是離開 App）
+    fun closeSettings() {
+        loss = loss.returnedAnotherWay()
+        showSettings = false
+    }
+    BackHandler(enabled = showSettings) { closeSettings() }
+
     // 沒連上時點狀態文字（Tap here to choose a server）：打開連線頁，位址欄放上次存的位址（Thomas F1）
     fun openConnect() {
         showConnection = false
@@ -424,10 +431,7 @@ fun ControlScreen(modifier: Modifier = Modifier) {
                             onAddressChange = { addressText = it },
                             onConnect = { connectFromSettings() },
                             onDisconnect = { disconnectFromSettings() },
-                            onDone = {
-                                loss = loss.returnedAnotherWay()
-                                showSettings = false
-                            },
+                            onDone = { closeSettings() },
                             modifier = Modifier.matchParentSize()
                         )
                     }

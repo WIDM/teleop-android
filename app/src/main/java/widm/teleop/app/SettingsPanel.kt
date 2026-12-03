@@ -66,8 +66,8 @@ fun SettingsPanel(
     modifier: Modifier = Modifier
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
-    // 淺色的頁面：狀態列和導覽列的圖示改成深色，離開這一頁時恢復
-    LightSystemBars(statusBar = true, navigationBar = true)
+    // 頂端是淺色：狀態列圖示改成深色，離開這一頁時恢復。導覽列不改：設定頁下面是操作畫面的深色條和 STOP
+    LightSystemBars(statusBar = true, navigationBar = false)
     Column(
         modifier
             .background(TeleopColors.settingsBg)
